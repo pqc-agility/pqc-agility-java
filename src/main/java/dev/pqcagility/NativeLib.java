@@ -1,0 +1,224 @@
+package dev.pqcagility;
+
+import com.sun.jna.Library;
+import com.sun.jna.Memory;
+import com.sun.jna.Native;
+import com.sun.jna.Pointer;
+import com.sun.jna.ptr.LongByReference;
+import com.sun.jna.ptr.PointerByReference;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Map;
+
+/**
+ * The Rust core's C library, loaded through JNA.
+ *
+ * <p>The declarations mirror {@code crates/pqc-agility-ffi/include/pqc_agility.h}; a test checks
+ * that they declare the same functions. Strings the library returns are read, then released with
+ * {@code pqca_string_free}, which wipes them (answers may hold plaintext).
+ *
+ * <p>Where the library comes from, in this order: the {@code PQCA_LIBRARY} environment variable
+ * (or the {@code pqca.library} system property), a path the application chooses; otherwise the
+ * library in this platform's native artifact on the class path, extracted to a new private
+ * temporary folder and loaded only if its SHA-256 matches the list in this package.
+ */
+final class NativeLib {
+  /** The C ABI major version this package is written for (PQCA_ABI_MAJOR in the header). */
+  static final int ABI_MAJOR = 2;
+
+  /** The C declarations. uint64_t handles are Java longs. */
+  interface Api extends Library {
+    String pqca_version();
+
+    int pqca_abi_major();
+
+    void pqca_string_free(Pointer s);
+
+    int pqca_engine_open(Pointer configJson, LongByReference out, PointerByReference errorJson);
+
+    void pqca_engine_close(long handle);
+
+    int pqca_engine_call(long handle, Pointer operation, Pointer requestJson,
+        PointerByReference responseJson, PointerByReference errorJson);
+
+    int pqca_provisioning_open(Pointer configJson, LongByReference out, PointerByReference errorJson);
+
+    void pqca_provisioning_close(long handle);
+
+    int pqca_provisioning_call(long handle, Pointer operation, Pointer requestJson,
+        PointerByReference responseJson, PointerByReference errorJson);
+
+    int pqca_erasure_open(Pointer configJson, LongByReference out, PointerByReference errorJson);
+
+    void pqca_erasure_close(long handle);
+
+    int pqca_erasure_call(long handle, Pointer operation, Pointer requestJson,
+        PointerByReference responseJson, PointerByReference errorJson);
+
+    int pqca_core_open(Pointer configJson, LongByReference out, PointerByReference errorJson);
+
+    void pqca_core_close(long handle);
+
+    int pqca_core_call(long handle, Pointer operation, Pointer requestJson,
+        PointerByReference responseJson, PointerByReference errorJson);
+  }
+
+  /** The SHA-256 of each platform's library, written into this package when it is released. */
+  static final String HASHES_RESOURCE = "/dev/pqcagility/native-libraries.properties";
+
+  private static volatile Api api;
+
+  private NativeLib() {}
+
+  /** The loaded library (loaded once, on first use). */
+  static Api api() {
+    Api a = api;
+    if (a == null) {
+      synchronized (NativeLib.class) {
+        a = api;
+        if (a == null) {
+          a = load();
+          api = a;
+        }
+      }
+    }
+    return a;
+  }
+
+  private static Api load() {
+    Path path = locate();
+    Api a = Native.load(path.toString(), Api.class);
+    int major;
+    try {
+      major = a.pqca_abi_major();
+    } catch (UnsatisfiedLinkError e) {
+      major = 1; // 0.1.0-beta.4 and older report no ABI version
+    }
+    if (major != ABI_MAJOR) {
+      throw new PqcaException("unsupported", "the PQC Agility library at " + path + " has C ABI " + major
+          + "; this package needs C ABI " + ABI_MAJOR + ": use the library released with this package");
+    }
+    return a;
+  }
+
+  /** The library's path (extracting the packaged one when needed). */
+  static Path locate() {
+    String explicit = System.getProperty("pqca.library");
+    if (explicit == null || explicit.isEmpty()) explicit = System.getenv("PQCA_LIBRARY");
+    if (explicit != null && !explicit.isEmpty()) return Path.of(explicit).toAbsolutePath();
+    String plat = Platforms.current();
+    String file = Platforms.FILES.get(plat);
+    String resource = "/dev/pqcagility/native/" + plat + "/" + file;
+    String expected = expectedHash(plat);
+    try (InputStream in = NativeLib.class.getResourceAsStream(resource)) {
+      if (in == null) {
+        throw new PqcaException("library_not_found", "PQC Agility library not found: add the artifact "
+            + "dev.pqcagility:pqc-agility-native-" + artifactSuffix(plat) + " (or pqc-agility-native-all), "
+            + "or set PQCA_LIBRARY to " + file);
+      }
+      if (expected == null) {
+        throw new PqcaException("library_not_found", "this build of the package lists no SHA-256 for " + plat
+            + ": set PQCA_LIBRARY to " + file);
+      }
+      Path dir = Files.createTempDirectory("pqc-agility-");
+      Path target = dir.resolve(file);
+      Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+      String actual = sha256(target);
+      if (!actual.equals(expected)) {
+        Files.deleteIfExists(target);
+        throw new PqcaException("library_hash_mismatch", "the packaged library for " + plat
+            + " does not have the SHA-256 this package lists: not loaded");
+      }
+      target.toFile().deleteOnExit();
+      dir.toFile().deleteOnExit();
+      return target;
+    } catch (IOException e) {
+      throw new PqcaException("library_not_found", "could not extract the PQC Agility library: " + e.getMessage());
+    }
+  }
+
+  /** The artifact name suffix of a platform, as in the npm packages: linux-x64-gnu, win32-x64, ... */
+  static String artifactSuffix(String plat) {
+    return switch (plat) {
+      case "x86_64-linux-gnu" -> "linux-x64-gnu";
+      case "x86_64-linux-musl" -> "linux-x64-musl";
+      case "aarch64-linux-gnu" -> "linux-arm64-gnu";
+      case "aarch64-linux-musl" -> "linux-arm64-musl";
+      case "x86_64-macos" -> "darwin-x64";
+      case "aarch64-macos" -> "darwin-arm64";
+      case "x86_64-windows" -> "win32-x64";
+      default -> throw new IllegalArgumentException(plat);
+    };
+  }
+
+  private static String expectedHash(String plat) {
+    try (InputStream in = NativeLib.class.getResourceAsStream(HASHES_RESOURCE)) {
+      if (in == null) return null;
+      java.util.Properties p = new java.util.Properties();
+      p.load(in);
+      String h = p.getProperty(plat);
+      return h == null ? null : h.trim().toLowerCase(java.util.Locale.ROOT);
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  static String sha256(Path p) throws IOException {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      try (InputStream in = Files.newInputStream(p)) {
+        byte[] buf = new byte[1 << 16];
+        int n;
+        while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+      }
+      return HexFormat.of().formatHex(md.digest());
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  // ---- Strings across the boundary
+
+  /** A NUL-terminated UTF-8 copy of text in native memory; clear it after the call. */
+  static Memory cstr(String text) {
+    byte[] b = text.getBytes(StandardCharsets.UTF_8);
+    Memory m = new Memory(b.length + 1L);
+    m.write(0, b, 0, b.length);
+    m.setByte(b.length, (byte) 0);
+    java.util.Arrays.fill(b, (byte) 0);
+    return m;
+  }
+
+  /** Reads and frees (wipes) a string the library returned; null for a null pointer. */
+  static String take(Pointer p) {
+    if (p == null) return null;
+    try {
+      return p.getString(0, StandardCharsets.UTF_8.name());
+    } finally {
+      api().pqca_string_free(p);
+    }
+  }
+
+  /** The failure the library reported, as an exception. */
+  static PqcaException fail(int code, Pointer errorJson) {
+    String text = take(errorJson);
+    if (text == null) return new PqcaException("internal", "call failed with status " + code);
+    try {
+      Map<String, Object> e = Json.readObject(text);
+      Object reason = e.get("reason");
+      Object message = e.get("message");
+      Object corr = e.get("correlation_id");
+      return new PqcaException(reason instanceof String r ? r : "internal",
+          message instanceof String m ? m : "", corr instanceof String c ? c : null);
+    } catch (IllegalArgumentException ex) {
+      return new PqcaException("internal", "call failed with status " + code);
+    }
+  }
+}

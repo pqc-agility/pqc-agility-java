@@ -1,0 +1,65 @@
+# PQC Agility for Java
+
+Post-quantum cryptographic agility for application data: protected fields, blind indexes, sealed
+files, signed and encrypted messages between organizations, key rotation, retention-aware erasure
+and a live CBOM. The Java package calls the Rust core through its C ABI (JNA), so it writes and
+reads the same bytes as the Rust, Python, PHP and Node.js packages.
+
+**Status: pre-release.** Not yet on Maven Central. The API may change before 0.1.0.
+
+* Specification: [pqc-agility/spec](https://github.com/pqc-agility/spec)
+* Documentation: [pqcagility.dev](https://pqcagility.dev)
+
+## Requirements
+
+* Java 17 or later (tested on 17, 21 and 25).
+* Linux (glibc or musl, x86-64 or arm64), macOS (Apple Silicon or Intel) or Windows x86-64.
+* Thread stacks of at least 512 KiB for threads that call the package (the Java default is 1 MiB;
+  the library needs up to 256 KiB in one call).
+* On Java 22 and later, allow native access to avoid a warning (required in a future Java):
+  `--enable-native-access=ALL-UNNAMED` on the class path, or `--enable-native-access=com.sun.jna`
+  on the module path.
+
+## The native library
+
+The Rust core is a C library, one file per platform. It is found in this order:
+
+1. `PQCA_LIBRARY` (environment) or `pqca.library` (system property): a path you choose.
+2. The library in a native artifact on the class path. It is extracted to a new private temporary
+   folder and loaded only if its SHA-256 matches the list built into the package.
+
+## A first example: the core, with keys you supply
+
+```java
+import dev.pqcagility.Core;
+import java.util.Map;
+
+try (Core core = new Core(Map.of("config_version", 1, "profile", "development"))) {
+  Core.KeyPair keys = core.generateKey("ML-DSA-65");
+  byte[] message = "hello".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  byte[] signature = core.sign("ML-DSA-65", keys.privateKey(), message);
+  boolean ok = core.verify("ML-DSA-65", keys.publicKey(), message, signature);
+}
+```
+
+`Engine`, `Provisioning` and `Erasure` take a deployment configuration
+([schema](https://github.com/pqc-agility/spec/blob/main/interfaces/schemas/deployment-config-v1.schema.json))
+and read keys and policies from PostgreSQL and a secrets store. Credentials come from the
+environment, never from the configuration.
+
+Handles are safe to share between threads. Close them with `close()` or try-with-resources; calls
+already running finish first, later calls fail with reason `closed`. A failed call throws
+`PqcaException`, with a stable `reason()` such as `key_not_found` or `verification_failed`.
+
+## Building
+
+```sh
+PQCA_LIBRARY=/path/to/libpqc_agility.so ./gradlew build
+```
+
+The `rust` submodule (the Rust repository at the matching release) supplies the C header and the
+spec examples the tests check against.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
