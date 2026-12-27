@@ -24,6 +24,9 @@ public final class Json {
   /** The most objects and arrays nested in one another, as in the Rust core. */
   public static final int MAX_DEPTH = 127;
 
+  /** The writer's message for nesting past {@value #MAX_DEPTH} levels (interface contracts, Section 4.6). */
+  static final String TOO_DEEP = "the request is nested more than 127 levels";
+
   private Json() {}
 
   // ---- Writing
@@ -42,8 +45,8 @@ public final class Json {
 
   /** {@code depth} counts the objects and arrays around {@code v}. */
   private static void write(StringBuilder out, Object v, int depth) {
-    boolean container = v instanceof Map || v instanceof Iterable;
-    if (container && depth >= MAX_DEPTH) throw new IllegalArgumentException("JSON nested too deeply");
+    boolean container = v instanceof Map || v instanceof Iterable || v instanceof Object[];
+    if (container && depth >= MAX_DEPTH) throw new IllegalArgumentException(TOO_DEEP);
     if (v == null) {
       out.append("null");
     } else if (v instanceof Boolean b) {

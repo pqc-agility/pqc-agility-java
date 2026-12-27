@@ -70,6 +70,8 @@ PQCA_LIBRARY=/path/to/libpqc_agility.so ./gradlew build
 The `rust` submodule (the Rust repository at the matching release) supplies the C header and the
 spec examples the tests check against.
 
+**Conformance.** This package is the Java adapter for the C ABI ([interface contracts, Section 4.6](https://github.com/pqc-agility/spec/blob/main/interfaces/contracts.md#46-inbound-port-the-c-abi)), in three layers: loader, boundary and facades. Its tests run the spec's [`binding-requests-v1`](https://github.com/pqc-agility/spec/blob/main/conformance/bindings/binding-requests-v1.json) and, for its own JSON reader, [`json-text-v1`](https://github.com/pqc-agility/spec/blob/main/conformance/vectors/json-text-v1.json) from the `rust` submodule, so it refuses the same requests, with the same reasons and messages, as every other language package.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

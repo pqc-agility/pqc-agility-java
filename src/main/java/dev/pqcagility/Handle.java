@@ -121,7 +121,9 @@ public abstract class Handle implements AutoCloseable {
     try {
       return Json.write(value);
     } catch (IllegalArgumentException e) {
-      throw new PqcaException("invalid_request", "the request cannot be written as JSON: " + e.getMessage());
+      // The adapter's refusals 3 and 4 (interface contracts, Section 4.6), with their exact messages.
+      throw new PqcaException("invalid_request",
+          Json.TOO_DEEP.equals(e.getMessage()) ? Json.TOO_DEEP : "a value in the request has no JSON form");
     }
   }
 

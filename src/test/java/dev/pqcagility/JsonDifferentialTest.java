@@ -104,20 +104,29 @@ class JsonDifferentialTest {
         org.junit.jupiter.api.Assertions.assertThrows(PqcaException.class, () -> NativeLib.cstr("digest\0x")).reason());
   }
 
+  /** The spec's json-text-v1: how the core reads each text, recorded by the core itself. */
   @Test
-  void requestsTheCoreWouldReadDifferentlyFailWithInvalidRequest() {
-    try (Core core = new Core(Map.of("config_version", 1, "profile", "development"))) {
-      for (double n : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
-        PqcaException e = org.junit.jupiter.api.Assertions.assertThrows(PqcaException.class,
-            () -> core.call("random_bytes", Map.of("length", n)));
-        assertEquals("invalid_request", e.reason());
-        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("NaN or infinite"), e.getMessage());
+  @SuppressWarnings("unchecked")
+  void javaReadsJsonTextV1AsTheCoreDoes() throws java.io.IOException {
+    java.nio.file.Path file = TestSupport.RUST.resolve("spec/conformance/vectors/json-text-v1.json");
+    Map<String, Object> suite = (Map<String, Object>) Json.read(java.nio.file.Files.readString(file));
+    List<Object> texts = (List<Object>) suite.get("texts");
+    List<String> differ = new ArrayList<>();
+    for (Object o : texts) {
+      Map<String, Object> t = (Map<String, Object>) o;
+      String text;
+      if (t.containsKey("text")) {
+        text = (String) t.get("text");
+      } else {
+        Map<String, Object> n = (Map<String, Object>) t.get("nested");
+        int depth = ((Number) n.get("depth")).intValue();
+        text = n.get("kind").equals("arrays") ? "[".repeat(depth) + "]".repeat(depth)
+            : "{\"a\":".repeat(depth) + "1" + "}".repeat(depth);
       }
-      // A NUL in an operation name: not in the library's list, so refused before any call.
-      assertEquals("unsupported", org.junit.jupiter.api.Assertions.assertThrows(PqcaException.class,
-          () -> core.call("random_bytes\0x", Map.of("length", 4))).reason());
-      // Inside a request, a NUL is escaped and reaches the core intact.
-      assertEquals(32, core.digest("SHA-256", "a\0b".getBytes(java.nio.charset.StandardCharsets.UTF_8)).length);
+      if (KNOWN.containsKey(text)) continue;
+      if (javaAccepts(text) != t.get("core").equals("parsed")) differ.add(text.length() > 40 ? text.substring(0, 40) + "…" : text);
     }
+    assertEquals(List.of(), differ);
+    org.junit.jupiter.api.Assertions.assertTrue(texts.size() >= 79, "the suite has " + texts.size() + " texts");
   }
 }
