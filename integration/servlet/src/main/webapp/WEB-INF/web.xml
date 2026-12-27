@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.1">
+  <listener><listener-class>dev.pqcagility.it.PqcaListener</listener-class></listener>
+  <servlet>
+    <servlet-name>sign</servlet-name>
+    <servlet-class>dev.pqcagility.it.SignServlet</servlet-class>
+  </servlet>
+  <servlet-mapping><servlet-name>sign</servlet-name><url-pattern>/sign</url-pattern></servlet-mapping>
+</web-app>

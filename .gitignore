@@ -5,3 +5,6 @@
 /out/
 /pqca-java-gradle/
 /pqca-java-pgtls/
+/integration/*/build/
+/integration/.gradle/
+/integration/build/

@@ -11,3 +11,6 @@ gradlew text eol=lf
 *.bat   text eol=crlf
 *.jar   binary
 .gitmodules text eol=lf
+*.jsp text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
