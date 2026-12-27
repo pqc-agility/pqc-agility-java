@@ -93,8 +93,15 @@ final class NativeLib {
   }
 
   private static Api load() {
-    Path path = locate();
-    Api a = Native.load(path.toString(), Api.class);
+    Located found = locate();
+    Api a;
+    try {
+      a = Native.load(found.path().toString(), Api.class);
+    } finally {
+      // A loaded library stays mapped after its file is removed (Linux, macOS), so nothing is
+      // left in the temporary folder, even if the JVM is killed later.
+      if (found.removeAfterLoad()) removeQuietly(found.path());
+    }
     int major;
     try {
       major = a.pqca_abi_major();
@@ -102,17 +109,20 @@ final class NativeLib {
       major = 1; // 0.1.0-beta.4 and older report no ABI version
     }
     if (major != ABI_MAJOR) {
-      throw new PqcaException("unsupported", "the PQC Agility library at " + path + " has C ABI " + major
+      throw new PqcaException("unsupported", "the PQC Agility library at " + found.path() + " has C ABI " + major
           + "; this package needs C ABI " + ABI_MAJOR + ": use the library released with this package");
     }
     return a;
   }
 
-  /** The library's path (extracting the packaged one when needed). */
-  static Path locate() {
+  /** A library to load, and whether its file (and folder) is removed once it is loaded. */
+  record Located(Path path, boolean removeAfterLoad) {}
+
+  /** The library's path, extracting the packaged one when needed. */
+  static Located locate() {
     String explicit = System.getProperty("pqca.library");
     if (explicit == null || explicit.isEmpty()) explicit = System.getenv("PQCA_LIBRARY");
-    if (explicit != null && !explicit.isEmpty()) return Path.of(explicit).toAbsolutePath();
+    if (explicit != null && !explicit.isEmpty()) return new Located(Path.of(explicit).toAbsolutePath(), false);
     String plat = Platforms.current();
     String file = Platforms.FILES.get(plat);
     String resource = "/dev/pqcagility/native/" + plat + "/" + file;
@@ -127,20 +137,69 @@ final class NativeLib {
         throw new PqcaException("library_not_found", "this build of the package lists no SHA-256 for " + plat
             + ": set PQCA_LIBRARY to " + file);
       }
-      Path dir = Files.createTempDirectory("pqc-agility-");
-      Path target = dir.resolve(file);
-      Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
-      String actual = sha256(target);
-      if (!actual.equals(expected)) {
-        Files.deleteIfExists(target);
-        throw new PqcaException("library_hash_mismatch", "the packaged library for " + plat
-            + " does not have the SHA-256 this package lists: not loaded");
-      }
-      target.toFile().deleteOnExit();
-      dir.toFile().deleteOnExit();
-      return target;
+      Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
+      return plat.endsWith("windows") ? new Located(extractKept(in, expected, file, tmp), false)
+          : new Located(extract(in, expected, file, tmp), true);
     } catch (IOException e) {
       throw new PqcaException("library_not_found", "could not extract the PQC Agility library: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Copies the library into a new folder under tmp that only this user can open (POSIX: rwx------)
+   * and returns its path if its SHA-256 is the expected one; otherwise removes it and refuses.
+   */
+  static Path extract(InputStream in, String expected, String file, Path tmp) throws IOException {
+    Path dir = Files.createTempDirectory(tmp, "pqc-agility-");
+    Path target = dir.resolve(file);
+    try {
+      Files.copy(in, target);
+      if (!sha256(target).equals(expected)) {
+        throw new PqcaException("library_hash_mismatch",
+            "the packaged library does not have the SHA-256 this package lists: not loaded");
+      }
+      return target;
+    } catch (IOException | RuntimeException e) {
+      removeQuietly(target);
+      throw e;
+    }
+  }
+
+  /**
+   * Windows: a loaded DLL cannot be deleted, so the library is kept once per version, in
+   * {@code pqc-agility-<first 16 hex digits of its SHA-256>} under the user's own temporary folder,
+   * and reused when its SHA-256 still matches (it is checked on every load).
+   */
+  static Path extractKept(InputStream in, String expected, String file, Path tmp) throws IOException {
+    Path dir = tmp.resolve("pqc-agility-" + expected.substring(0, 16));
+    Path kept = dir.resolve(file);
+    if (Files.isRegularFile(kept, java.nio.file.LinkOption.NOFOLLOW_LINKS) && sha256(kept).equals(expected)) {
+      return kept;
+    }
+    Path fresh = extract(in, expected, file, tmp);
+    try {
+      Files.createDirectories(dir);
+      Files.move(fresh, kept, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException e) {
+      // Another process put it there first (or the file is in use): use whichever matches.
+      if (Files.isRegularFile(kept, java.nio.file.LinkOption.NOFOLLOW_LINKS) && sha256(kept).equals(expected)) {
+        removeQuietly(fresh);
+        return kept;
+      }
+      return fresh;
+    }
+    removeQuietly(fresh); // the moved file is gone: this removes its empty folder
+    return kept;
+  }
+
+  /** Removes a file and its folder, if they can be removed. */
+  static void removeQuietly(Path file) {
+    try {
+      Files.deleteIfExists(file);
+      Path dir = file.getParent();
+      if (dir != null && dir.getFileName().toString().startsWith("pqc-agility-")) Files.deleteIfExists(dir);
+    } catch (IOException ignored) {
+      // a loaded DLL on Windows, or a folder that is not empty: left as it is
     }
   }
 
