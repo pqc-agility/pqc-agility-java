@@ -8,6 +8,8 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-27
+
 First release on Maven Central, under `dev.pqcagility`, at the same version as the other language
 packages.
 
