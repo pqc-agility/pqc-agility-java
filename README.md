@@ -28,6 +28,13 @@ The Rust core is a C library, one file per platform. It is found in this order:
 2. The library in a native artifact on the class path. It is extracted to a new private temporary
    folder and loaded only if its SHA-256 matches the list built into the package.
 
+On Maven Central (from the first beta), the native artifacts are
+`dev.pqcagility:pqc-agility-native-<platform>`, one per platform: `linux-x64-gnu`,
+`linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`, `darwin-x64`, `darwin-arm64`,
+`win32-x64`. Add the ones your servers run on, or `pqc-agility-native-all` (a POM that brings all
+seven, about 40 MB). The release workflow (`.github/workflows/release.yml`) builds them from the
+Rust release archives after checking their SHA-256 against `native.json`, and signs every file.
+
 ## A first example: the core, with keys you supply
 
 ```java

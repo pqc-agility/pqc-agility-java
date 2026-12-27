@@ -1,0 +1,126 @@
+name: release
+# Publishes a version to Maven Central: pushing the tag v<version> from a commit on main whose CI
+# passed. The version is the Rust core's, which native.json and the submodule name. The Rust
+# core's C library goes in one JAR per platform (dev.pqcagility:pqc-agility-native-<platform>),
+# built from the Rust release archives after checking each SHA-256 against native.json;
+# pqc-agility-native-all is a POM that depends on all seven. Every file is signed with the
+# project's OpenPGP key (Maven Central requires it).
+#
+# The upload waits for approval in the maven-central environment, which holds the secrets
+# MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD (a Central Portal user token) and
+# MAVEN_SIGNING_KEY and MAVEN_SIGNING_PASSWORD. The deployment is user-managed: once Central has
+# validated it, publish it at https://central.sonatype.com/publishing/deployments (a version on
+# Maven Central can never be changed or removed, so this is the last look).
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Tag, version, and CI of the tagged commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - name: The tag, gradle.properties, native.json, and the pinned Rust core name one version; the commit is on main
+        run: |
+          [ "v$(sed -n 's/^version=//p' gradle.properties)" = "$GITHUB_REF_NAME" ] || { echo "gradle.properties names another version"; exit 1; }
+          [ "$(jq -r .release native.json)" = "$GITHUB_REF_NAME" ] || { echo "native.json names another release"; exit 1; }
+          rust=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)
+          [ "v$rust" = "$GITHUB_REF_NAME" ] || { echo "the pinned Rust core is $rust"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tagged commit is not on main"; exit 1; }
+      - name: CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          c=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci --commit "$GITHUB_SHA" \
+                --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
+          [ "${c:-0}" -ge 1 ] || { echo "no successful ci run for $GITHUB_SHA"; exit 1; }
+
+  publish:
+    name: Sign and upload to Maven Central
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: maven-central
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          # No cache: nothing another run wrote reaches what is published.
+      - name: The Rust core's release archives, checked against native.json, and their libraries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archives"
+          gh release download "$GITHUB_REF_NAME" -R pqc-agility/pqc-agility-rust \
+            --pattern 'pqc-agility-c-*.tar.gz' --dir "$RUNNER_TEMP/archives"
+          python3 -I ci/native-libraries.py native.json "$RUNNER_TEMP/archives" "$RUNNER_TEMP/native"
+      - name: Build, sign, and lay out the bundle (Maven repository layout, with checksums)
+        env:
+          MAVEN_SIGNING_KEY: ${{ secrets.MAVEN_SIGNING_KEY }}
+          MAVEN_SIGNING_PASSWORD: ${{ secrets.MAVEN_SIGNING_PASSWORD }}
+        run: |
+          [ -n "$MAVEN_SIGNING_KEY" ] || { echo "MAVEN_SIGNING_KEY is not set in the maven-central environment"; exit 1; }
+          ./gradlew --no-daemon -Ppqca.nativeDir="$RUNNER_TEMP/native" publishAllPublicationsToBundleRepository
+          cd build/central-bundle
+          find . -name 'maven-metadata*' -delete
+          n=$(find . -name '*.jar' -o -name '*.pom' -o -name '*.module' | wc -l)
+          s=$(find . -name '*.asc' | wc -l)
+          [ "$n" -eq "$s" ] || { echo "$n files but $s signatures"; exit 1; }
+          echo "$n files, each signed"
+          zip -qr "$RUNNER_TEMP/central-bundle.zip" .
+          ls -l "$RUNNER_TEMP/central-bundle.zip"
+      - name: Upload (user-managed) and wait for Central's validation
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          auth=$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 -w0)
+          echo "::add-mask::$auth"
+          api=https://central.sonatype.com/api/v1/publisher
+          id=$(curl -sS --fail-with-body -H "Authorization: Bearer $auth" \
+                -F "bundle=@$RUNNER_TEMP/central-bundle.zip;type=application/octet-stream" \
+                "$api/upload?publishingType=USER_MANAGED&name=pqc-agility-java-$GITHUB_REF_NAME")
+          echo "deployment $id"
+          for _ in $(seq 1 60); do
+            status=$(curl -sS --fail-with-body -X POST -H "Authorization: Bearer $auth" "$api/status?id=$id")
+            state=$(jq -r .deploymentState <<<"$status")
+            echo "state: $state"
+            case "$state" in
+              VALIDATED) echo "Validated. Publish it at https://central.sonatype.com/publishing/deployments"; exit 0;;
+              FAILED) jq . <<<"$status"; exit 1;;
+            esac
+            sleep 20
+          done
+          echo "still not validated after 20 minutes; see https://central.sonatype.com/publishing/deployments"; exit 1
+
+  github-release:
+    name: GitHub release
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=$(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag ${pre:+"$pre"} \
+            --title "PQC Agility for Java $GITHUB_REF_NAME" \
+            --notes "On Maven Central as dev.pqcagility:pqc-agility, with the Rust core $GITHUB_REF_NAME: add dev.pqcagility:pqc-agility-native-<platform> (or pqc-agility-native-all) for the C library, built from the Rust release archives after checking their SHA-256 against native.json."
