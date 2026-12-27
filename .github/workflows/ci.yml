@@ -103,7 +103,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          release=$(git -C rust describe --tags --exact-match)
+          # The checkout has no tags: find the release tag that points at the submodule's commit.
+          sha=$(git -C rust rev-parse HEAD)
+          release=$(git ls-remote --tags https://github.com/pqc-agility/pqc-agility-rust \
+            | awk -v s="$sha" '$1 == s {sub("refs/tags/", "", $2); sub("\\^\\{\\}$", "", $2); print $2}' | head -1)
+          test -n "$release" || { echo "no release tag for rust at $sha" >&2; exit 1; }
           name="pqc-agility-c-${release#v}-x86_64-linux-musl"
           mkdir -p "$RUNNER_TEMP/lib"
           gh release download "$release" -R pqc-agility/pqc-agility-rust --pattern "$name.tar.gz" --pattern SHA256SUMS --dir "$RUNNER_TEMP/lib"
