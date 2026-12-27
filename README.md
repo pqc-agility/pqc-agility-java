@@ -39,6 +39,7 @@ try (Core core = new Core(Map.of("config_version", 1, "profile", "development"))
   byte[] message = "hello".getBytes(java.nio.charset.StandardCharsets.UTF_8);
   byte[] signature = core.sign("ML-DSA-65", keys.privateKey(), message);
   boolean ok = core.verify("ML-DSA-65", keys.publicKey(), message, signature);
+  System.out.println(ok ? "signature verified" : "signature NOT verified");
 }
 ```
 

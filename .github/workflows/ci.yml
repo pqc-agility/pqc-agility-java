@@ -1,0 +1,149 @@
+name: ci
+
+# macOS runs only when ci is started by hand (GitHub's free macOS runners are scarce).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Java ${{ matrix.java }} over the C ABI (PostgreSQL 19 over TLS)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["17.0.21", "21.0.13", "25.0.5"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Start PostgreSQL 19 (TLS) and load the schema, policy pack, and test users
+        run: |
+          PW=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"
+          bash rust/ci/postgres-tls-certs.sh
+          docker run -d --name pqca-postgres -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=pqca -p 15432:5432 \
+            -v /tmp/pg-tls:/tls:ro postgres:19.0 -c ssl=on -c ssl_cert_file=/tls/server.crt \
+            -c ssl_key_file=/tls/server.key -c ssl_groups=X25519MLKEM768:X25519:prime256v1
+          for _ in $(seq 1 90); do docker exec pqca-postgres env PGPASSWORD="$PW" psql -h127.0.0.1 -U postgres -d pqca -c "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+          for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.4/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
+            docker exec -i pqca-postgres env PGPASSWORD="$PW" psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -U postgres -d pqca < "$f"
+          done
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
+      - name: Build the native library from the pinned Rust core
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+      - name: Build and test
+        run: ./gradlew --no-daemon build
+        env:
+          PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+          PQCA_TEST_PG_HOST: 127.0.0.1
+          PQCA_TEST_PG_PORT: "15432"
+          PQCA_TEST_PG_CA_FILE: /tmp/pg-tls/ca.crt
+      - name: The PostgreSQL tests ran
+        run: grep -q 'tests="3" skipped="0" failures="0" errors="0"' build/test-results/test/TEST-dev.pqcagility.PostgresTest.xml
+      - name: The README example, as written
+        run: sh ci/readme-example.sh
+        env:
+          PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+
+  frameworks:
+    name: Spring Boot, ActiveJ, servlets and JSP; Tomcat redeploys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "25.0.5"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
+      - name: Build the native library from the pinned Rust core
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+      - name: Framework tests
+        run: ./gradlew --no-daemon -p integration test :servlet:war
+        env:
+          PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+      - name: Tomcat container, JARs in Tomcat's lib folder, then inside the WAR
+        run: |
+          SHARED=1 REDEPLOYS=2 sh integration/deploy/tomcat.sh
+          SHARED=0 REDEPLOYS=2 sh integration/deploy/tomcat.sh
+        env:
+          PQCA_LIBRARY_DIR: ${{ github.workspace }}/rust/target/debug
+
+  alpine:
+    # The Rust core's released musl library, as a user on Alpine gets it: downloaded from the
+    # release the rust submodule points at, and checked against its SHA256SUMS.
+    name: Java 25 on Alpine (musl)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Download the musl library and check its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(git -C rust describe --tags --exact-match)
+          name="pqc-agility-c-${release#v}-x86_64-linux-musl"
+          mkdir -p "$RUNNER_TEMP/lib"
+          gh release download "$release" -R pqc-agility/pqc-agility-rust --pattern "$name.tar.gz" --pattern SHA256SUMS --dir "$RUNNER_TEMP/lib"
+          (cd "$RUNNER_TEMP/lib" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c - && tar -xzf "$name.tar.gz")
+          cp "$RUNNER_TEMP/lib/$name/libpqc_agility.so" "$RUNNER_TEMP/libpqc_agility.so"
+      - name: Build and test in eclipse-temurin:25-jdk-alpine
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" -v "$RUNNER_TEMP/libpqc_agility.so:/lib-pqca/libpqc_agility.so:ro" \
+            -e PQCA_LIBRARY=/lib-pqca/libpqc_agility.so -w /w \
+            eclipse-temurin:25-jdk-alpine@sha256:22edbb1021420ae6e248519d1af07577742314d67d4c60fcbb2e285b7e47fa78 \
+            sh -ec './gradlew --no-daemon build && sh ci/readme-example.sh'
+
+  other-systems:
+    name: Java 21 on ${{ matrix.os }} (no database)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"os":"macos-latest"}]') }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
+      - name: Build the native library from the pinned Rust core
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+      - name: Build and test (the database tests skip), and the README example
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) export PQCA_LIBRARY="$GITHUB_WORKSPACE/rust/target/debug/pqc_agility.dll" ;;
+            macOS) export PQCA_LIBRARY="$GITHUB_WORKSPACE/rust/target/debug/libpqc_agility.dylib" ;;
+          esac
+          ./gradlew --no-daemon build
+          sh ci/readme-example.sh

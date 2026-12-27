@@ -16,11 +16,13 @@ import java.util.Map;
  * (larger integers), {@link BigDecimal} (numbers with a fraction or exponent), {@link String},
  * {@link List} and {@link Map} (insertion order kept). The reader refuses what the Rust core
  * refuses: duplicate object keys, lone surrogates, control characters in strings, leading zeros,
- * nesting deeper than {@value #MAX_DEPTH}, and anything after the value.
+ * numbers beyond the range of a double, objects and arrays nested more than {@value #MAX_DEPTH}
+ * deep, and anything after the value. The writer refuses to write what the core would refuse.
+ * A differential test checks both readers against the same texts.
  */
 public final class Json {
-  /** The deepest nesting the reader accepts. */
-  public static final int MAX_DEPTH = 128;
+  /** The most objects and arrays nested in one another, as in the Rust core. */
+  public static final int MAX_DEPTH = 127;
 
   private Json() {}
 
@@ -33,16 +35,25 @@ public final class Json {
     return out.toString();
   }
 
+  /** Numbers the Rust core reads: within the range of a double. */
+  private static boolean inRange(Number n) {
+    return !Double.isInfinite(n.doubleValue());
+  }
+
+  /** {@code depth} counts the objects and arrays around {@code v}. */
   private static void write(StringBuilder out, Object v, int depth) {
-    if (depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nested too deeply");
+    boolean container = v instanceof Map || v instanceof Iterable;
+    if (container && depth >= MAX_DEPTH) throw new IllegalArgumentException("JSON nested too deeply");
     if (v == null) {
       out.append("null");
     } else if (v instanceof Boolean b) {
       out.append(b ? "true" : "false");
     } else if (v instanceof Long || v instanceof Integer || v instanceof Short || v instanceof Byte
         || v instanceof BigInteger) {
+      if (!inRange((Number) v)) throw new IllegalArgumentException("JSON number out of range");
       out.append(v);
     } else if (v instanceof BigDecimal d) {
+      if (!inRange(d)) throw new IllegalArgumentException("JSON number out of range");
       out.append(d.toString());
     } else if (v instanceof Double || v instanceof Float) {
       double d = ((Number) v).doubleValue();
@@ -151,10 +162,11 @@ public final class Json {
       }
     }
 
+    /** {@code depth} counts the objects and arrays around the value. */
     Object value(int depth) {
-      if (depth > MAX_DEPTH) throw error("nested too deeply");
       if (pos >= s.length()) throw error("unexpected end");
       char c = s.charAt(pos);
+      if ((c == '{' || c == '[') && depth >= MAX_DEPTH) throw error("nested too deeply");
       return switch (c) {
         case '{' -> object(depth);
         case '[' -> array(depth);
@@ -306,8 +318,13 @@ public final class Json {
         if (pos == d) throw error("bad number");
       }
       String t = s.substring(start, pos);
-      if (!integral) return new BigDecimal(t);
+      if (!integral) {
+        BigDecimal d = new BigDecimal(t);
+        if (!inRange(d)) throw error("number out of range");
+        return d;
+      }
       BigInteger n = new BigInteger(t);
+      if (!inRange(n)) throw error("number out of range");
       return n.bitLength() < 64 ? (Object) n.longValue() : n;
     }
 

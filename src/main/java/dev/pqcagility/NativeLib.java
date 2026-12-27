@@ -245,8 +245,12 @@ final class NativeLib {
 
   // ---- Strings across the boundary
 
-  /** A NUL-terminated UTF-8 copy of text in native memory; clear it after the call. */
+  /**
+   * A NUL-terminated UTF-8 copy of text in native memory; clear it after the call. Text with a NUL
+   * character is refused: the library would read only the part before it.
+   */
   static Memory cstr(String text) {
+    if (text.indexOf('\0') >= 0) throw new PqcaException("invalid_request", "text contains a NUL character");
     byte[] b = text.getBytes(StandardCharsets.UTF_8);
     Memory m = new Memory(b.length + 1L);
     m.write(0, b, 0, b.length);
