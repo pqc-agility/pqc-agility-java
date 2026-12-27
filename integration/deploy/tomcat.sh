@@ -3,7 +3,9 @@
 # restarting Tomcat, and calls it again. With SHARED=1, the JARs (pqc-agility, JNA) go in Tomcat's
 # lib folder and the application is deployed without them; otherwise they are inside the WAR.
 # REDEPLOYS (default 1) sets how many times; at the end the script prints how many JNA cleaner
-# threads and web application class loaders are left after garbage collection. Needs Docker or nerdctl, the WAR built by
+# threads and web application class loaders are left after garbage collection. VIEW=plain answers
+# without the JSP page (Tomcat itself keeps one old class loader after a servlet forwards to a JSP,
+# with or without this package); MAX_LOADERS fails the run if more class loaders are left. Needs Docker or nerdctl, the WAR built by
 # `gradle :servlet:war`, and the Rust core's Linux library in PQCA_LIBRARY_DIR.
 #
 #   PQCA_LIBRARY_DIR=/path/to/lib integration/deploy/tomcat.sh
@@ -30,7 +32,7 @@ trap '"$docker" rm -f "$name" >/dev/null 2>&1' EXIT
 
 call() {
   for _ in $(seq 1 60); do
-    out=$("$docker" exec "$name" curl -fsS "http://127.0.0.1:8080/app/sign?message=hello" 2>/dev/null) && break
+    out=$("$docker" exec "$name" curl -fsS "http://127.0.0.1:8080/app/sign?message=hello${VIEW:+&view=$VIEW}" 2>/dev/null) && break
     sleep 1
   done
   echo "$out"
@@ -64,5 +66,10 @@ fi
 jcmd() { "$docker" exec "$name" sh -c "jcmd \$(pgrep -f catalina | head -1) $1"; }
 for _ in 1 2 3; do jcmd GC.run >/dev/null; sleep 25; done
 echo "JNA cleaner threads: $(jcmd Thread.print | grep -c '"JNA Cleaner"')"
-echo "web application class loaders: $(jcmd GC.class_histogram | awk '/WebappClassLoader$/ {n += $2} END {print n + 0}')"
+loaders=$(jcmd GC.class_histogram | awk '/WebappClassLoader$/ {n += $2} END {print n + 0}')
+echo "web application class loaders: $loaders"
+if [ -n "${MAX_LOADERS:-}" ] && [ "$loaders" -gt "$MAX_LOADERS" ]; then
+  echo "more than $MAX_LOADERS web application class loaders left after redeploys" >&2
+  exit 1
+fi
 echo "ok"

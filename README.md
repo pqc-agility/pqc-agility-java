@@ -56,7 +56,7 @@ already running finish first, later calls fail with reason `closed`. A failed ca
 
 * **Spring Boot:** one handle as a bean (it is `AutoCloseable`, so Spring closes it). With virtual threads, a native call holds its carrier thread for the whole call, so limit how many run at once.
 * **ActiveJ, Vert.x, Netty:** never call on the event loop; use a worker pool (ActiveJ: `Promise.ofBlocking`).
-* **Servlets and JSP:** open one handle in a `ServletContextListener` and close it in `contextDestroyed`; call it from servlets or services, not JSP pages. For redeploys without a restart, put this package and JNA in the server's shared library folder (Tomcat: `lib`): inside the WAR, each redeploy leaves the old application in memory, held by JNA's cleaner thread. Or restart on each deployment, as one container per application does.
+* **Servlets and JSP:** open one handle in a `ServletContextListener` and close it in `contextDestroyed`; call it from servlets or services, not JSP pages. For redeploys without a restart, put this package and JNA in the server's shared library folder (Tomcat: `lib`), where no old copy stays (checked in CI): inside the WAR, each redeploy leaves the old application in memory, held by JNA's cleaner thread. Or restart on each deployment, as one container per application does.
 * **Java 22 and later:** start the JVM with `--enable-native-access=ALL-UNNAMED`.
 
 These are tested in [`integration`](integration/).

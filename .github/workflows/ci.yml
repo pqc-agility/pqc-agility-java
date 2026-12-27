@@ -85,6 +85,8 @@ jobs:
       - name: Tomcat container, JARs in Tomcat's lib folder, then inside the WAR
         run: |
           SHARED=1 REDEPLOYS=2 sh integration/deploy/tomcat.sh
+          # Without the JSP page: only the live application's class loader may be left.
+          SHARED=1 REDEPLOYS=2 VIEW=plain MAX_LOADERS=1 sh integration/deploy/tomcat.sh
           SHARED=0 REDEPLOYS=2 sh integration/deploy/tomcat.sh
         env:
           PQCA_LIBRARY_DIR: ${{ github.workspace }}/rust/target/debug

@@ -92,12 +92,28 @@ final class NativeLib {
     return a;
   }
 
+  @SuppressWarnings("removal") // AccessController: still needed before Java 24, harmless after
+  private static Api loadWithOwnContext(String path) {
+    return java.security.AccessController.doPrivileged(
+        (java.security.PrivilegedAction<Api>) () -> Native.load(path, Api.class));
+  }
+
   private static Api load() {
     Located found = locate();
     Api a;
+    // JNA starts its cleaner thread here (the loaded library stays registered with it), and a new
+    // thread keeps the context class loader of the thread that starts it and, before Java 24, the
+    // protection domains of the code on its stack. In a servlet container that is the web
+    // application calling first, which would stay in memory after its undeploy when this package
+    // is shared (in Tomcat's lib folder). So the load runs with this package's own loader and
+    // protection domain only.
+    Thread current = Thread.currentThread();
+    ClassLoader context = current.getContextClassLoader();
+    current.setContextClassLoader(NativeLib.class.getClassLoader());
     try {
-      a = Native.load(found.path().toString(), Api.class);
+      a = loadWithOwnContext(found.path().toString());
     } finally {
+      current.setContextClassLoader(context);
       // A loaded library stays mapped after its file is removed (Linux, macOS), so nothing is
       // left in the temporary folder, even if the JVM is killed later.
       if (found.removeAfterLoad()) removeQuietly(found.path());
