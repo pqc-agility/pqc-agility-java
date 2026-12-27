@@ -3,3 +3,5 @@
 /.gradle/
 *.class
 /out/
+/pqca-java-gradle/
+/pqca-java-pgtls/

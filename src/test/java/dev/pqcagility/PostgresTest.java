@@ -1,0 +1,238 @@
+package dev.pqcagility;
+
+import static dev.pqcagility.TestSupport.map;
+import static dev.pqcagility.TestSupport.reason;
+import static dev.pqcagility.TestSupport.uuid7;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Provisioning, the engine and erasure end to end against PostgreSQL, each under its own role.
+ * Runs with PQCA_TEST_PG_HOST and PQCA_TEST_PG_PORT (a disposable PostgreSQL 19 loaded as in the
+ * Rust repository's postgres CI job); build.gradle.kts sets the roles' PQCA_JAVA_* variables.
+ */
+@EnabledIfEnvironmentVariable(named = "PQCA_JAVA_RT_HOST", matches = ".+")
+class PostgresTest {
+  static final String POL = "PQCA_JAVA_POL";
+  static final String PROV = "PQCA_JAVA_PROV";
+  static final String RT = "PQCA_JAVA_RT";
+
+  static Actor actor() {
+    return new Actor(uuid7(), uuid7(), "JAVA-1");
+  }
+
+  static Map<String, Object> config(String prefix) {
+    Map<String, Object> crypto = map("backend", "auto", "core_providers", List.of("aws-lc", "rustcrypto"));
+    return map("config_version", 1, "profile", "development", "crypto", crypto, "io", "rust",
+        "database", map("kind", "postgresql", "env_prefix", prefix),
+        "secrets", map("kind", "dev_database", "schema", "security_keys_dev"));
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> engineConfig(String service, List<String> required) {
+    Map<String, Object> c = config(RT);
+    c.put("service_name", service);
+    if (required != null) ((Map<String, Object>) c.get("crypto")).put("required_algorithms", required);
+    return c;
+  }
+
+  @Test
+  void provisionProtectSearchOpen(@TempDir Path dir) throws Exception {
+    String org = uuid7();
+    String service = "java-" + uuid7().substring(24);
+    try (Provisioning admin = new Provisioning(config(POL))) {
+      admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), org);
+    }
+    Map<String, Object> key;
+    try (Provisioning prov = new Provisioning(config(PROV))) {
+      Map<String, Object> b = prov.addKeyVersion("java-contact", actor(),
+          new Provisioning.KeyOptions(org, null, null, "ML-DSA-65", "HMAC-SHA512", false));
+      assertEquals(List.of(org, "java-contact", 1L), List.of(b.get("org_id"), b.get("key_label"), b.get("key_version")));
+      reason("policy_refused", () -> prov.addKeyVersion("java-weak", actor(),
+          new Provisioning.KeyOptions(org, null, null, "SLH-DSA-SHA2-128s", null, false)));
+      prov.upsertFieldPolicy(actor(), map("service_name", service, "table_name", "customers", "column_name", "email",
+          "classification", "sensitive_searchable", "key_label", "java-contact", "blind_index_mode", "standalone",
+          "normalization_rule", "nfc_trim_lower"));
+      assertTrue(prov.verifyAuditChain() >= 2);
+      key = prov.generateCheckpointKey();
+      assertTrue(((String) key.get("signer_key_id")).startsWith("sha256:"));
+      Map<String, Object> bom = prov.exportCbom(false, false);
+      assertEquals(List.of("CycloneDX", "1.6"), List.of(bom.get("bomFormat"), bom.get("specVersion")));
+      List<Object> names = new ArrayList<>();
+      for (Object c : (List<?>) bom.get("components")) names.add(((Map<?, ?>) c).get("name"));
+      assertTrue(names.contains("java-contact v1 (encryption)"), names.toString());
+      assertFalse(Json.write(bom).contains(org));
+      assertTrue(Json.write(prov.exportCbom(true, false)).contains(org));
+    }
+
+    // Signed checkpoints, by the policy administration role only.
+    Path path = dir.resolve("checkpoint-key.json");
+    Files.writeString(path, (String) key.get("key_file"));
+    try {
+      Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
+    } catch (UnsupportedOperationException | IOException e) {
+      // Windows: the temporary folder is the user's own.
+    }
+    Map<String, Object> signed = map("signer", map("kind", "key_file", "path", path.toString()),
+        "trusted_keys", map((String) key.get("signer_key_id"), key.get("public_key_b64")));
+    Map<String, Object> polSigned = config(POL);
+    polSigned.put("audit_checkpoints", signed);
+    try (Provisioning admin = new Provisioning(polSigned)) {
+      Map<String, Object> cp = admin.writeCheckpoint();
+      assertEquals(key.get("signer_key_id"), cp.get("signer_key_id"));
+      assertTrue(admin.checkpoints().stream().anyMatch(c -> Json.write(c).equals(Json.write(cp))));
+      assertTrue(admin.verifyAuditChainWith(List.of(cp), false) >= 2);
+      Map<String, Object> forged = new LinkedHashMap<>(cp);
+      forged.put("event_count", String.valueOf(Long.parseLong(String.valueOf(cp.get("event_count"))) + 1));
+      assertThrows(PqcaException.class, () -> admin.verifyAuditChainWith(List.of(forged), false));
+    }
+    Map<String, Object> provSigned = config(PROV);
+    provSigned.put("audit_checkpoints", signed);
+    try (Provisioning prov = new Provisioning(provSigned)) {
+      assertThrows(PqcaException.class, prov::writeCheckpoint);
+    }
+
+    Engine engine = new Engine(engineConfig(service, List.of("AES-256-CTR", "ML-DSA-65", "HMAC-SHA512")));
+    String row = uuid7();
+    Map<String, Object> stored = engine.protectField("customers", "email", List.of(row),
+        "Alice@Example.com".getBytes(UTF_8), org, null);
+    assertEquals("java-contact", stored.get("key_label"));
+    assertNotNull(stored.get("blind_index"));
+    assertTrue(engine.blindIndexQuery("customers", "email", "  ALICE@example.COM ", org).contains(stored.get("blind_index")));
+    assertArrayEquals("Alice@Example.com".getBytes(UTF_8), engine.openField("customers", "email", List.of(row), stored));
+    reason("policy_not_supported", () -> engine.call("count_subject_values", map("layout",
+        map("kind", "sidecar", "table", "crypto_envelopes"), "table", "customers", "column", "email", "org_id", org,
+        "after", null, "limit", 1000)));
+    assertThrows(PqcaException.class, () -> engine.openField("customers", "email", List.of(uuid7()), stored));
+    String sig = (String) stored.get("signature");
+    Map<String, Object> tampered = new LinkedHashMap<>(stored);
+    tampered.put("signature", sig.substring(0, sig.length() - 2) + (sig.endsWith("AA") ? "BB" : "AA"));
+    PqcaException t = assertThrows(PqcaException.class, () -> engine.openField("customers", "email", List.of(row), tampered));
+    assertFalse(t.getMessage().contains("Alice"));
+    reason("unsupported", () -> engine.call("no_such_operation", Map.of()));
+
+    // Many threads share the handle.
+    ExecutorService pool = Executors.newFixedThreadPool(16);
+    try {
+      List<Future<String>> fs = new ArrayList<>();
+      for (int i = 0; i < 200; i++) {
+        final int n = i;
+        fs.add(pool.submit(() -> {
+          List<String> pk = List.of(uuid7());
+          Map<String, Object> v = engine.protectField("customers", "email", pk, ("u" + n + "@example.com").getBytes(UTF_8), org, null);
+          return new String(engine.openField("customers", "email", pk, v), UTF_8);
+        }));
+      }
+      for (int i = 0; i < 200; i++) assertEquals("u" + i + "@example.com", fs.get(i).get());
+    } finally {
+      pool.shutdown();
+    }
+
+    engine.close();
+    reason("closed", () -> engine.protectField("customers", "email", List.of("x"), "x".getBytes(UTF_8)));
+  }
+
+  @Test
+  void transitionActionsListedMovedByThePolicyRoleRefusedForProvisioning() {
+    String org = uuid7();
+    try (Provisioning admin = new Provisioning(config(POL)); Provisioning prov = new Provisioning(config(PROV))) {
+      admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), org);
+      prov.addKeyVersion("java-pre-hybrid", actor(), new Provisioning.KeyOptions(org, null, null, null, null, false));
+      admin.assignProfile("EU_BSI_HYBRID", "2026-12-01", actor(), org);
+      Map<String, Object> report = admin.evaluatePolicy("2026-12-25", actor());
+      assertEquals(0L, report.get("closed"));
+      List<Object> mine = admin.listActions(null, org, "java-pre-hybrid", null, 100);
+      assertFalse(mine.isEmpty(), report.toString());
+      for (Object a : mine) {
+        assertEquals("proposed", ((Map<?, ?>) a).get("state"));
+        assertEquals(1L, ((Map<?, ?>) a).get("key_version"));
+      }
+      assertEquals(mine.subList(0, 1), admin.listActions(null, org, "java-pre-hybrid", null, 1));
+      String first = (String) ((Map<?, ?>) mine.get(0)).get("action_id");
+      admin.setActionState(first, "approved", "rotate to a hybrid", actor());
+      List<Object> approved = admin.listActions(List.of("approved"), org, "java-pre-hybrid", null, 100);
+      assertEquals(1, approved.size());
+      assertEquals(first, ((Map<?, ?>) approved.get(0)).get("action_id"));
+      assertEquals("rotate to a hybrid", ((Map<?, ?>) approved.get(0)).get("state_reason"));
+      reason("transition_not_allowed", () -> admin.setActionState(first, "proposed", "undo", actor()));
+      reason("invalid_request", () -> admin.listActions(null, null, null, null, 0));
+      assertEquals(mine.size(), prov.listActions(List.of("proposed", "approved"), org, "java-pre-hybrid", null, 100).size());
+      reason("store_refused", () -> prov.setActionState(first, "done", "rotated", actor()));
+    }
+  }
+
+  @Test
+  void modeCAndMessagesBetweenTwoOrganizations() {
+    String sender = uuid7();
+    String receiver = uuid7();
+    String service = "java-w-" + uuid7().substring(24);
+    try (Provisioning admin = new Provisioning(config(POL))) {
+      for (String org : List.of(sender, receiver)) admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), org);
+    }
+    try (Provisioning prov = new Provisioning(config(PROV))) {
+      prov.addKeyVersion("java-subj", actor(), new Provisioning.KeyOptions(sender, null, null, null, null, true));
+      prov.upsertFieldPolicy(actor(), map("service_name", service, "table_name", "patients", "column_name", "diagnosis",
+          "classification", "sensitive", "key_label", "java-subj", "data_subject_scope", true));
+      prov.addKeyVersion("java-out", actor(), new Provisioning.KeyOptions(sender, null, null, null, null, false));
+      prov.addKeyVersion("java-in", actor(), new Provisioning.KeyOptions(receiver, null, "ML-KEM-768", null, null, false));
+    }
+    Map<String, Object> signPub;
+    Map<String, Object> kemPub;
+    try (Engine engine = new Engine(engineConfig(service, null))) {
+      List<String> row = List.of(uuid7());
+      String subject = uuid7();
+      Map<String, Object> v = engine.protectSubjectField("patients", "diagnosis", row, "flu".getBytes(UTF_8), subject,
+          sender, null);
+      assertArrayEquals("flu".getBytes(UTF_8), engine.openSubjectField("patients", "diagnosis", row, v, subject, null));
+      assertThrows(PqcaException.class, () -> engine.openSubjectField("patients", "diagnosis", row, v, uuid7(), null));
+      signPub = engine.publicKeys("java-out", 1, sender);
+      kemPub = engine.publicKeys("java-in", 1, receiver);
+      assertNotNull(signPub.get("signature"));
+      assertEquals("ML-KEM-768", ((Map<?, ?>) kemPub.get("encryption")).get("kem_algorithm"));
+    }
+    String toReceiver;
+    try (Provisioning prov = new Provisioning(config(PROV))) {
+      toReceiver = prov.registerCounterparty(receiver, "Receiver Bank", actor(), sender);
+      prov.importCounterpartyKeys(toReceiver, "java-in", 1, actor(), kemPub.get("encryption"), null);
+      prov.upsertWireChannelPolicy(actor(), map("org_id", sender, "counterparty_id", toReceiver, "channel", "b2b",
+          "direction", "outbound", "signer_key_label", "java-out", "recipient_key_label", "java-in",
+          "replay_window_seconds", 300));
+      String fromSender = prov.registerCounterparty(sender, "Sender Bank", actor(), receiver);
+      prov.importCounterpartyKeys(fromSender, "java-out", 1, actor(), null, signPub.get("signature"));
+      prov.upsertWireChannelPolicy(actor(), map("org_id", receiver, "counterparty_id", fromSender, "channel", "b2b",
+          "direction", "inbound", "signer_key_label", "java-out", "recipient_key_label", "java-in",
+          "replay_window_seconds", 300));
+    }
+    try (Engine engine = new Engine(engineConfig(service, null))) {
+      String messageId = uuid7();
+      byte[] payload = "{\"amount\":\"10.00\"}".getBytes(UTF_8);
+      String env = engine.sealWire("b2b", sender, payload,
+          new Engine.WireOptions(toReceiver, null, messageId, "POST /v1/payments", null, null, null));
+      Engine.OpenedWire opened = engine.openWire(env, "b2b", receiver, "POST /v1/payments");
+      assertArrayEquals(payload, opened.payload());
+      assertEquals(List.of(sender, messageId), List.of(opened.senderOrgId(), opened.messageId()));
+      reason("replay_detected", () -> engine.openWire(env, "b2b", receiver, "POST /v1/payments"));
+      reason("context_mismatch", () -> engine.openWire(env, "b2b", receiver, "POST /v1/refunds"));
+    }
+  }
+}

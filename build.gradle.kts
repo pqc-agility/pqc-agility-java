@@ -53,6 +53,32 @@ tasks.test {
     events("failed", "skipped")
     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
   }
-  // The database tests run only with PQCA_TEST_PG_HOST and PQCA_TEST_PG_PORT set.
-  inputs.property("pg", System.getenv("PQCA_TEST_PG_HOST") ?: "")
+  // The database tests run only with PQCA_TEST_PG_HOST and PQCA_TEST_PG_PORT set (a disposable
+  // PostgreSQL loaded as in the Rust repository's postgres CI job). Each role gets its settings
+  // under its own prefix, as an application would set them; the passwords are the fixed test-only
+  // ones of rust/ci/postgres-test-users.sql.
+  val pgHost = System.getenv("PQCA_TEST_PG_HOST") ?: ""
+  val pgPort = System.getenv("PQCA_TEST_PG_PORT") ?: ""
+  val pgCa = System.getenv("PQCA_TEST_PG_CA_FILE") ?: ""
+  if (pgHost.isNotEmpty() && pgPort.isNotEmpty()) {
+    for ((prefix, user, password) in listOf(
+      Triple("PQCA_JAVA_POL", "pqca_pol", "pol-test-only"),
+      Triple("PQCA_JAVA_PROV", "pqca_prov", "prov-test-only"),
+      Triple("PQCA_JAVA_RT", "pqca_rt", "rt-test-only"),
+    )) {
+      environment("${prefix}_HOST", pgHost)
+      environment("${prefix}_PORT", pgPort)
+      environment("${prefix}_DATABASE", "pqca")
+      environment("${prefix}_USER", user)
+      environment("${prefix}_PASSWORD", password)
+      environment("${prefix}_ACTOR_ID", "0190f1a2-0000-7000-8000-000000000001")
+      environment("${prefix}_APP_SCHEMA", "app_service_example")
+      if (pgCa.isNotEmpty()) {
+        environment("${prefix}_REQUIRE_TLS", "true")
+        environment("${prefix}_CA_FILE", pgCa)
+      } else {
+        environment("${prefix}_REQUIRE_TLS", "false")
+      }
+    }
+  }
 }
