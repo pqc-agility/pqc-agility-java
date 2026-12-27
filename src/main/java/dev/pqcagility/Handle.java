@@ -31,7 +31,7 @@ public abstract class Handle implements AutoCloseable {
 
   Handle(String kind, Map<String, ?> config) {
     this.kind = kind;
-    long h = open(kind, Json.write(config));
+    long h = open(kind, requestJson(config));
     this.handle = new AtomicLong(h);
     this.cleanable = CLEANER.register(this, new Closer(kind, this.handle));
   }
@@ -111,6 +111,20 @@ public abstract class Handle implements AutoCloseable {
     }
   }
 
+  /**
+   * A request or configuration as JSON. What JSON cannot hold, or the core would refuse (NaN,
+   * infinite or out-of-range numbers, nesting past {@value Json#MAX_DEPTH} levels, values with no
+   * JSON form), fails with reason {@code invalid_request} before the call. The message names the
+   * problem, never the value.
+   */
+  static String requestJson(Object value) {
+    try {
+      return Json.write(value);
+    } catch (IllegalArgumentException e) {
+      throw new PqcaException("invalid_request", "the request cannot be written as JSON: " + e.getMessage());
+    }
+  }
+
   /** An operation name for an error message: shown only when it looks like one, so a secret
    * passed by mistake is never echoed. */
   static String shown(String name) {
@@ -120,7 +134,7 @@ public abstract class Handle implements AutoCloseable {
   private Map<String, Object> raw(long h, String operation, Map<String, ?> request) {
     NativeLib.Api api = NativeLib.api();
     Memory op = NativeLib.cstr(operation);
-    Memory req = NativeLib.cstr(Json.write(request));
+    Memory req = NativeLib.cstr(requestJson(request));
     PointerByReference resp = new PointerByReference();
     PointerByReference err = new PointerByReference();
     try {

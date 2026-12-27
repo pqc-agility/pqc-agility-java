@@ -57,7 +57,7 @@ public final class Json {
       out.append(d.toString());
     } else if (v instanceof Double || v instanceof Float) {
       double d = ((Number) v).doubleValue();
-      if (Double.isNaN(d) || Double.isInfinite(d)) throw new IllegalArgumentException("JSON has no NaN or infinity");
+      if (Double.isNaN(d) || Double.isInfinite(d)) throw new IllegalArgumentException("a number is NaN or infinite");
       out.append(BigDecimal.valueOf(d).toString());
     } else if (v instanceof CharSequence s) {
       string(out, s.toString());

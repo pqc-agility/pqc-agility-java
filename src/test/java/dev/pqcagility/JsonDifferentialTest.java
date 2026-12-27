@@ -103,4 +103,21 @@ class JsonDifferentialTest {
     assertEquals("invalid_request",
         org.junit.jupiter.api.Assertions.assertThrows(PqcaException.class, () -> NativeLib.cstr("digest\0x")).reason());
   }
+
+  @Test
+  void requestsTheCoreWouldReadDifferentlyFailWithInvalidRequest() {
+    try (Core core = new Core(Map.of("config_version", 1, "profile", "development"))) {
+      for (double n : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+        PqcaException e = org.junit.jupiter.api.Assertions.assertThrows(PqcaException.class,
+            () -> core.call("random_bytes", Map.of("length", n)));
+        assertEquals("invalid_request", e.reason());
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("NaN or infinite"), e.getMessage());
+      }
+      // A NUL in an operation name: not in the library's list, so refused before any call.
+      assertEquals("unsupported", org.junit.jupiter.api.Assertions.assertThrows(PqcaException.class,
+          () -> core.call("random_bytes\0x", Map.of("length", 4))).reason());
+      // Inside a request, a NUL is escaped and reaches the core intact.
+      assertEquals(32, core.digest("SHA-256", "a\0b".getBytes(java.nio.charset.StandardCharsets.UTF_8)).length);
+    }
+  }
 }
