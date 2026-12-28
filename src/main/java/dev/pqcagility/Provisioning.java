@@ -52,7 +52,11 @@ public final class Provisioning extends Handle {
         "actor", actor));
   }
 
-  /** Registers a partner's public keys (encryption and/or signature, as Engine.publicKeys returns them). */
+  /**
+   * Registers a partner's public keys (encryption and/or signature, as Engine.publicKeys returns
+   * them). A key with a "fingerprint" is checked against it and refused with fingerprint_mismatch
+   * if it differs: set it to the fingerprint the partner confirmed over a second channel.
+   */
   public void importCounterpartyKeys(String counterpartyId, String keyLabel, long keyVersion, Actor actor,
       Object encryption, Object signature) {
     call("import_counterparty_keys", req("counterparty_id", counterpartyId, "key_label", keyLabel,

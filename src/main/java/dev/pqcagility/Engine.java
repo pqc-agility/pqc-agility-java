@@ -96,7 +96,10 @@ public final class Engine extends Handle {
         unb64(r.get("payload_b64")), r);
   }
 
-  /** This organization's public keys of a key version, to give to partners. */
+  /**
+   * This organization's public keys of a key version, to give to partners. Each key carries its
+   * "fingerprint" (SHA-256, 64 lowercase hex characters) to read to them over a second channel.
+   */
   public Map<String, Object> publicKeys(String keyLabel, long keyVersion, String orgId) {
     return call("public_keys", req("org_id", orgId, "key_label", keyLabel, "key_version", keyVersion));
   }
