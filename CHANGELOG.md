@@ -9,12 +9,27 @@ says what to check when you update. Changes in the Rust core itself are in its
 ## [Unreleased]
 
 ### Changed
+- **Uses the Rust core 0.1.0-beta.11** (0.1.0-beta.10 was tagged but never published). Before
+  updating, run the schema upgrades `2026-12-inventory-connections.sql`, then
+  `2026-12-inventory-content-hash.sql`, from `spec/schema/<dialect>/upgrades/`: the engine now
+  records its provider inventory when it opens, one row per distinct observation, refreshed at most
+  hourly. If that record cannot be written, the engine still opens and writes an
+  `inventory_not_recorded` JSON line to standard error. In the production profile, set `<database prefix>_NODE_ID` where neither `HOSTNAME` nor
+  `COMPUTERNAME` is set and the host is not Linux. A connection that accepts TLS 1.2
+  (`<prefix>_TLS_MIN_VERSION=1.2`) writes one JSON line to standard error at startup.
+- **The provisioning and erasure parts may leave out `secrets`** when they only administer policy;
+  adding, importing or destroying key material without it fails with `invalid_config`.
 - **`Erasure.processDue` returns `List<Map<String, Object>>`** instead of `Object`: one map per
   erased label, with `request_id`, `org_id`, `data_subject_id` and `key_label`, as in Python and
   Node.js. Code that stored the result as `Object` still compiles; code compiled against an
   earlier beta must be recompiled.
 
 ### Added
+- The engine names this package's runtime (`Java 25.0.5.1+2-LTS`, for example) in the provider inventory, through
+  the configuration key `language_runtime`; a value the application sets is kept. CI checks that
+  the runtime was recorded.
+- The live CBOM lists the TLS of each node's connections, and OIDs, classical security levels, key
+  identifiers, sizes and activation dates (CERT-In's minimum elements).
 - The PostgreSQL tests cover erasure end to end: a deferred erasure is kept on the last retained
   day and reported by `processDue` on the next.
 

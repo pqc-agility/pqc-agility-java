@@ -5,7 +5,9 @@ files, signed and encrypted messages between organizations, key rotation, retent
 and a live CBOM. The Java package calls the Rust core through its C ABI (JNA), so it writes and
 reads the same bytes as the Rust, Python, PHP and Node.js packages.
 
-**Status: pre-release.** Not yet on Maven Central. The API may change before 0.1.0.
+**Status:** beta, on [Maven Central](https://central.sonatype.com/artifact/dev.pqcagility/pqc-agility) as
+`dev.pqcagility:pqc-agility:0.1.0-beta.11`: good for evaluation and prototypes, not for production
+data yet. The API may change before 0.1.0.
 
 * Specification: [pqc-agility/spec](https://github.com/pqc-agility/spec)
 * Documentation: [pqcagility.dev](https://pqcagility.dev)
@@ -28,7 +30,7 @@ The Rust core is a C library, one file per platform. It is found in this order:
 2. The library in a native artifact on the class path. It is extracted to a new private temporary
    folder and loaded only if its SHA-256 matches the list built into the package.
 
-On Maven Central (from the first beta), the native artifacts are
+On Maven Central, the native artifacts are
 `dev.pqcagility:pqc-agility-native-<platform>`, one per platform: `linux-x64-gnu`,
 `linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`, `darwin-x64`, `darwin-arm64`,
 `win32-x64`. Add the ones your servers run on, or `pqc-agility-native-all` (a POM that brings all

@@ -6,6 +6,7 @@ import com.sun.jna.ptr.PointerByReference;
 import java.lang.ref.Cleaner;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,9 +32,17 @@ public abstract class Handle implements AutoCloseable {
 
   Handle(String kind, Map<String, ?> config) {
     this.kind = kind;
-    long h = open(kind, requestJson(config));
+    long h = open(kind, requestJson(withRuntime(kind, config)));
     this.handle = new AtomicLong(h);
     this.cleanable = CLEANER.register(this, new Closer(kind, this.handle));
+  }
+
+  /** The engine records the runtime in the provider inventory (the CBOM's modules). */
+  private static Map<String, ?> withRuntime(String kind, Map<String, ?> config) {
+    if (!"engine".equals(kind) || config == null || config.containsKey("language_runtime")) return config;
+    Map<String, Object> copy = new LinkedHashMap<>(config);
+    copy.put("language_runtime", "Java " + Runtime.version());
+    return copy;
   }
 
   /** Closes a handle nobody closed (it must not refer to the Handle itself). */
