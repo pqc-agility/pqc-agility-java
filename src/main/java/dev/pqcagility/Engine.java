@@ -112,8 +112,10 @@ public final class Engine extends Handle {
   }
 
   /** One batch of a rotation job: {@code rotated}, {@code failed}, {@code next_after} and
-   * {@code done}. layout is {@code inline} or {@code sidecar}. */
-  public Map<String, Object> rotateBatch(String layout, String table, String column, long targetVersion, String orgId,
+   * {@code done}. layout says where the values are: {@code {"kind": "inline", "table",
+   * "pk_columns", "fields": [{"column", "searchable"}]}} for columns in the business table, or
+   * {@code {"kind": "sidecar", "table"}} for an envelope table. */
+  public Map<String, Object> rotateBatch(Map<String, ?> layout, String table, String column, long targetVersion, String orgId,
       List<String> after, int limit, String targetEnvPrefix) {
     return call("rotate_batch", req("layout", layout, "target_env_prefix", targetEnvPrefix, "table", table,
         "column", column, "org_id", orgId, "target_version", targetVersion, "after", after, "limit", limit));
@@ -121,7 +123,7 @@ public final class Engine extends Handle {
 
   /** One batch of the validation before cut-over: {@code report} and, on the last batch,
    * {@code checks} for {@link Provisioning#recordChecks}. Pass back the previous report. */
-  public Map<String, Object> validateBatch(String layout, String table, String column, long targetVersion,
+  public Map<String, Object> validateBatch(Map<String, ?> layout, String table, String column, long targetVersion,
       Object report, String orgId, List<String> after, int limit, String targetEnvPrefix) {
     return call("validate_batch", req("layout", layout, "target_env_prefix", targetEnvPrefix, "table", table,
         "column", column, "org_id", orgId, "target_version", targetVersion, "after", after, "limit", limit,
@@ -129,8 +131,9 @@ public final class Engine extends Handle {
   }
 
   /** Counts a Mode C column's values by stored format, through the whole column:
-   * {@code committed}, {@code uncommitted} and {@code unverifiable}. Only signatures are checked. */
-  public Map<String, Object> countSubjectValues(String layout, String table, String column, String orgId, int limit) {
+   * {@code committed}, {@code uncommitted} and {@code unverifiable}. Only signatures are checked.
+   * layout as in {@link #rotateBatch}. */
+  public Map<String, Object> countSubjectValues(Map<String, ?> layout, String table, String column, String orgId, int limit) {
     long committed = 0;
     long uncommitted = 0;
     List<Object> unverifiable = new ArrayList<>();

@@ -11,9 +11,16 @@ says what to check when you update. Changes in the Rust core itself are in its
 ### Added
 
 - `examples/`: the website's guide programs in Java (fields and search, the public-key
-  envelope, erasure, messages between organizations, the live CBOM, files, and the algorithms
-  on their own), run in CI against PostgreSQL 19 over TLS. `examples/run.sh` runs them on your
+  envelope, erasure, key rotation, messages between organizations, the live CBOM, files, and the
+  algorithms on their own), run in CI against PostgreSQL 19 over TLS. `examples/run.sh` runs them on your
   machine.
+
+### Changed
+
+- `Engine.rotateBatch`, `validateBatch` and `countSubjectValues` take the layout as a map, as
+  the core expects (`{"kind": "inline", "table", "pk_columns", "fields"}` or
+  `{"kind": "sidecar", "table"}`). In 0.1.0-beta.8 they took a `String`, which the core refused,
+  so rotation could not run from Java: no working code needs changing.
 
 ## [0.1.0-beta.8] - 2026-12-27
 

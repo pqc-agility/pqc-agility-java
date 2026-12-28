@@ -62,8 +62,8 @@ already running finish first, later calls fail with reason `closed`. A failed ca
 ## Working examples
 
 Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS and shown in
-the [guides](https://pqcagility.dev/docs/guides/): `fields`, `envelope`, `erasure`, `messages`,
-`cbom`, `files` and `core`. `PQCA_LIBRARY=/path/to/libpqc_agility.so examples/run.sh` starts
+the [guides](https://pqcagility.dev/docs/guides/): `fields`, `envelope`, `erasure`, `rotation`,
+`messages`, `cbom`, `files` and `core`. `PQCA_LIBRARY=/path/to/libpqc_agility.so examples/run.sh` starts
 PostgreSQL with TLS in a container, runs them, and removes the container (`RUNTIME=nerdctl` for
 nerdctl).
 

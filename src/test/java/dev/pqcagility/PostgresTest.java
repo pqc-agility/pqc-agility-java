@@ -120,9 +120,18 @@ class PostgresTest {
     assertNotNull(stored.get("blind_index"));
     assertTrue(engine.blindIndexQuery("customers", "email", "  ALICE@example.COM ", org).contains(stored.get("blind_index")));
     assertArrayEquals("Alice@Example.com".getBytes(UTF_8), engine.openField("customers", "email", List.of(row), stored));
-    reason("policy_not_supported", () -> engine.call("count_subject_values", map("layout",
-        map("kind", "sidecar", "table", "crypto_envelopes"), "table", "customers", "column", "email", "org_id", org,
-        "after", null, "limit", 1000)));
+    // Through the typed method: the layout reaches the core as an object (the core refuses a
+    // column that is not per data subject, rather than a malformed request).
+    reason("policy_not_supported", () -> engine.countSubjectValues(
+        map("kind", "sidecar", "table", "crypto_envelopes"), "customers", "email", org, 1000));
+    // The core reads the layout and looks the table up (an object; a string would be refused as
+    // invalid_request before that).
+    PqcaException layout = assertThrows(PqcaException.class, () -> engine.rotateBatch(
+        map("kind", "inline", "table", "no_such_table", "pk_columns", List.of("id"),
+            "fields", List.of(map("column", "email", "searchable", true))),
+        "no_such_table", "email", 2, org, null, 10, null));
+    assertEquals("invalid_input", layout.reason());
+    assertTrue(layout.getMessage().contains("no_such_table"), layout.getMessage());
     assertThrows(PqcaException.class, () -> engine.openField("customers", "email", List.of(uuid7()), stored));
     String sig = (String) stored.get("signature");
     Map<String, Object> tampered = new LinkedHashMap<>(stored);

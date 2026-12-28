@@ -42,6 +42,6 @@ for role in POL:pqca_pol:pol PROV:pqca_prov:prov ERASE:pqca_erase:erase DB:pqca_
   done
 done
 examples=("$@")
-[ ${#examples[@]} -gt 0 ] || examples=(fields envelope erasure messages cbom files core)
+[ ${#examples[@]} -gt 0 ] || examples=(fields envelope erasure rotation messages cbom files core)
 # One Gradle run builds the library and the programs, then runs each in turn.
 ./gradlew --no-daemon -q -p examples "${examples[@]}"
