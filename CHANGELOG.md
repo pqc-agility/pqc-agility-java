@@ -8,6 +8,13 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ## [Unreleased]
 
+### Added
+
+- `examples/`: the website's guide programs in Java (fields and search, the public-key
+  envelope, erasure, messages between organizations, the live CBOM, files, and the algorithms
+  on their own), run in CI against PostgreSQL 19 over TLS. `examples/run.sh` runs them on your
+  machine.
+
 ## [0.1.0-beta.8] - 2026-12-27
 
 First release on Maven Central, under `dev.pqcagility`, at the same version as the other language

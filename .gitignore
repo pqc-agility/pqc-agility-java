@@ -8,3 +8,5 @@
 /integration/*/build/
 /integration/.gradle/
 /integration/build/
+/examples/.gradle/
+/examples/build/

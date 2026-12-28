@@ -60,6 +60,15 @@ jobs:
         run: sh ci/readme-example.sh
         env:
           PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+      - name: The guide programs (examples/), as the website shows them
+        if: matrix.java == '25.0.5'
+        run: bash examples/run.sh
+        env:
+          CI: "1"
+          PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+          PQCA_TEST_PG_HOST: 127.0.0.1
+          PQCA_TEST_PG_PORT: "15432"
+          PQCA_TEST_PG_CA_FILE: /tmp/pg-tls/ca.crt
 
   frameworks:
     name: Spring Boot, ActiveJ, servlets and JSP; Tomcat redeploys

@@ -1,0 +1,148 @@
+// Erasure with per-data-subject keys (Mode C): a customer asks to be forgotten.
+//
+// Each customer's values are protected under their own key, wrapped by a key-encryption key.
+// Destroying the customer's key makes every copy of those values unreadable, including copies in
+// backups and replicas, without finding and deleting each one.
+//
+// Retention rules come first: here the marketing email can be erased at once, while the tax ID
+// must be kept for anti-money-laundering record keeping until 2031. The erasure request erases
+// what it can now and defers the rest; a scheduled job (processDue) completes it later. A legal
+// hold keeps every label until it is released.
+//
+// The erasure service runs under its own database user (PQCA_ERASE). Running services hold
+// resolved keys for cache.key_ttl_seconds (default 300), so an erasure takes effect in them within
+// that time; this example sets 0 so the effect shows at once.
+//
+// Run: examples/run.sh erasure (see the README).
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import dev.pqcagility.Actor;
+import dev.pqcagility.Engine;
+import dev.pqcagility.Erasure;
+import dev.pqcagility.Json;
+import dev.pqcagility.PqcaException;
+import dev.pqcagility.Provisioning;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+public class ErasureExample {
+  public static void main(String[] args) throws IOException {
+    Map<String, Object> config = config();
+    config.put("cache", Map.of("key_ttl_seconds", 0));
+    String org = newId();
+
+    // ---- Setup (once): one label per category of personal data, each with a key-encryption key
+    try (Provisioning admin = new Provisioning(withDatabase(config, "PQCA_POL"))) {
+      admin.assignProfile("NIST_FIPS", "2026-01-01", actor("CHG-1003"), org);
+    }
+    try (Provisioning provisioning = new Provisioning(withDatabase(config, "PQCA_PROV"))) {
+      for (String[] labelAndColumn : new String[][] {{"marketing-pii", "newsletter_email"}, {"kyc-pii", "tax_id"}}) {
+        provisioning.addKeyVersion(labelAndColumn[0], actor("CHG-1003"),
+            new Provisioning.KeyOptions(org, null, null, "HMAC-SHA512", null,
+                true)); // subjectKek: wraps each customer's own key
+        provisioning.upsertFieldPolicy(actor("CHG-1003"), Map.of(
+            "service_name", "customer-service", "table_name", "customers", "column_name", labelAndColumn[1],
+            "classification", "sensitive", "key_label", labelAndColumn[0],
+            "data_subject_scope", true)); // one key per customer
+      }
+    }
+
+    try (Engine engine = new Engine(config); Erasure erasure = new Erasure(withDatabase(config, "PQCA_ERASE"))) {
+      // ---- The application protects the customer's values under the customer's own keys
+      String customer = newId(); // the data subject
+      Map<String, Object> email = engine.protectSubjectField("customers", "newsletter_email", List.of(customer),
+          "alice@example.com".getBytes(UTF_8), customer, org, null);
+      Map<String, Object> taxId = engine.protectSubjectField("customers", "tax_id", List.of(customer),
+          "ABCDE1234F".getBytes(UTF_8), customer, org, null);
+
+      // ---- A legal hold keeps everything; released, erasure can go ahead
+      long held = erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), org);
+      Map<String, Object> decision = erasure.requestErasure(customer, "DSR-2026-000", "2026-12-22",
+          actor("DSR-2026-000"), org, null);
+      System.out.println("legal hold on " + held + " keys: erased now " + Json.write(decision.get("erased")));
+      erasure.cancelRequest((String) decision.get("request_id"), "superseded", actor("DSR-2026-000"));
+      erasure.releaseLegalHold(customer, actor("LH-12"), org);
+
+      // ---- The erasure service: retention first, then the customer's request
+      Actor operator = actor("DSR-2026-001");
+      erasure.setRetention(customer, "AML record keeping", operator, org, "kyc-pii", "2031-12-31", null, null);
+      decision = erasure.requestErasure(customer, "DSR-2026-001", "2026-12-22", operator, org, null);
+      System.out.println("erased now: " + Json.write(decision.get("erased")));
+      for (Object d : (List<?>) decision.get("deferred")) {
+        Map<?, ?> deferred = (Map<?, ?>) d;
+        Object until = deferred.get("until");
+        System.out.println("kept: " + deferred.get("key_label") + " until " + (until != null ? until : "its retention ends"));
+      }
+
+      // The marketing email no longer opens; the tax ID still does.
+      String emailNow = opens(engine, customer, "newsletter_email", email);
+      System.out.println("newsletter email: " + emailNow);
+      if (!emailNow.startsWith("refused")) throw new IllegalStateException("an erased value opened");
+      System.out.println("tax ID: " + opens(engine, customer, "tax_id", taxId));
+
+      // The scheduled job, run on the first day after the retention ends, erases the rest and
+      // reports the labels, so the application can clear their blind indexes.
+      List<Object> labels = new ArrayList<>();
+      for (Object e : (List<?>) erasure.processDue("2032-01-01", actor("JOB"), 100)) {
+        Map<?, ?> erased = (Map<?, ?>) e;
+        if (customer.equals(erased.get("data_subject_id"))) labels.add(erased.get("key_label"));
+      }
+      System.out.println("erased on 2032-01-01: " + Json.write(labels));
+      String taxNow = opens(engine, customer, "tax_id", taxId);
+      System.out.println("tax ID: " + taxNow);
+      if (!taxNow.startsWith("refused")) throw new IllegalStateException("an erased value opened");
+    }
+  }
+
+  /** The value as text, or why it was refused. */
+  static String opens(Engine engine, String customer, String column, Map<String, Object> value) {
+    try {
+      return new String(engine.openSubjectField("customers", column, List.of(customer), value, customer, null), UTF_8);
+    } catch (PqcaException e) {
+      return "refused (" + e.reason() + ")";
+    }
+  }
+
+  static Actor actor(String reference) {
+    return new Actor(newId(), newId(), reference);
+  }
+
+  /** The configuration file: PQCA_CONFIG, or config/development.json next to this file. */
+  static Map<String, Object> config() throws IOException {
+    String file = System.getenv().getOrDefault("PQCA_CONFIG", "config/development.json");
+    return Json.readObject(Files.readString(Path.of(file)));
+  }
+
+  /** The same configuration, connecting under another environment prefix (another database user).
+   * In a deployment, the provisioning service has its own configuration file. */
+  static Map<String, Object> withDatabase(Map<String, Object> config, String prefix) {
+    @SuppressWarnings("unchecked")
+    Map<String, Object> database = new LinkedHashMap<>((Map<String, Object>) config.get("database"));
+    database.put("env_prefix", prefix);
+    Map<String, Object> copy = new LinkedHashMap<>(config);
+    copy.put("database", database);
+    return copy;
+  }
+
+  /** A UUIDv7. */
+  static String newId() {
+    byte[] b = new byte[16];
+    RANDOM.nextBytes(b);
+    long ms = System.currentTimeMillis();
+    for (int i = 0; i < 6; i++) b[i] = (byte) (ms >>> (40 - 8 * i));
+    b[6] = (byte) (0x70 | (b[6] & 0x0f));
+    b[8] = (byte) (0x80 | (b[8] & 0x3f));
+    ByteBuffer buffer = ByteBuffer.wrap(b);
+    return new UUID(buffer.getLong(), buffer.getLong()).toString();
+  }
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+}

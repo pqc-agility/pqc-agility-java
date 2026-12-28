@@ -59,6 +59,14 @@ Handles are safe to share between threads. Close them with `close()` or try-with
 already running finish first, later calls fail with reason `closed`. A failed call throws
 `PqcaException`, with a stable `reason()` such as `key_not_found` or `verification_failed`.
 
+## Working examples
+
+Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS and shown in
+the [guides](https://pqcagility.dev/docs/guides/): `fields`, `envelope`, `erasure`, `messages`,
+`cbom`, `files` and `core`. `PQCA_LIBRARY=/path/to/libpqc_agility.so examples/run.sh` starts
+PostgreSQL with TLS in a container, runs them, and removes the container (`RUNTIME=nerdctl` for
+nerdctl).
+
 ## Frameworks and servers
 
 * **Spring Boot:** one handle as a bean (it is `AutoCloseable`, so Spring closes it). With virtual threads, a native call holds its carrier thread for the whole call, so limit how many run at once.
