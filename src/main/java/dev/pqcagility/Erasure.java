@@ -2,6 +2,8 @@ package dev.pqcagility;
 
 import static dev.pqcagility.Pqca.req;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /** Retention-aware erasure (the erasure operator's database user). Optional arguments may be null. */
@@ -50,9 +52,20 @@ public final class Erasure extends Handle {
         "request_ref", requestRef, "today", today, "actor", actor));
   }
 
-  /** The daily job: erases deferred labels that nothing keeps any more. */
-  public Object processDue(String today, Actor actor, int limit) {
-    return call("process_due", req("today", today, "limit", limit, "actor", actor)).get("erased");
+  /** The daily job: erases deferred labels that nothing keeps any more (at most {@code limit}
+   * requests). Returns one map per erased label, with {@code request_id}, {@code org_id},
+   * {@code data_subject_id} and {@code key_label}, so the application can clear the blind indexes
+   * and other values it keeps for that label. */
+  @SuppressWarnings("unchecked")
+  public List<Map<String, Object>> processDue(String today, Actor actor, int limit) {
+    Object erased = call("process_due", req("today", today, "limit", limit, "actor", actor)).get("erased");
+    if (!(erased instanceof List<?> list)) throw new PqcaException("internal", "the library answered without the expected list");
+    List<Map<String, Object>> out = new ArrayList<>(list.size());
+    for (Object o : list) {
+      if (!(o instanceof Map<?, ?>)) throw new PqcaException("internal", "the library answered without the expected list");
+      out.add((Map<String, Object>) o);
+    }
+    return out;
   }
 
   /** Cancels a pending request. */

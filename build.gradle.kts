@@ -69,6 +69,7 @@ tasks.test {
       Triple("PQCA_JAVA_POL", "pqca_pol", "pol-test-only"),
       Triple("PQCA_JAVA_PROV", "pqca_prov", "prov-test-only"),
       Triple("PQCA_JAVA_RT", "pqca_rt", "rt-test-only"),
+      Triple("PQCA_JAVA_ERA", "pqca_erase", "erase-test-only"),
     )) {
       environment("${prefix}_HOST", pgHost)
       environment("${prefix}_PORT", pgPort)

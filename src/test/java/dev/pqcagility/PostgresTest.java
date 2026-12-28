@@ -36,6 +36,7 @@ class PostgresTest {
   static final String POL = "PQCA_JAVA_POL";
   static final String PROV = "PQCA_JAVA_PROV";
   static final String RT = "PQCA_JAVA_RT";
+  static final String ERA = "PQCA_JAVA_ERA";
 
   static Actor actor() {
     return new Actor(uuid7(), uuid7(), "JAVA-1");
@@ -242,6 +243,43 @@ class PostgresTest {
       assertEquals(List.of(sender, messageId), List.of(opened.senderOrgId(), opened.messageId()));
       reason("replay_detected", () -> engine.openWire(env, "b2b", receiver, "POST /v1/payments"));
       reason("context_mismatch", () -> engine.openWire(env, "b2b", receiver, "POST /v1/refunds"));
+    }
+  }
+
+  @Test
+  void deferredErasureIsReportedByProcessDue() {
+    String org = uuid7();
+    String service = "java-" + uuid7().substring(24);
+    try (Provisioning admin = new Provisioning(config(POL))) {
+      admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), org);
+    }
+    try (Provisioning prov = new Provisioning(config(PROV))) {
+      prov.addKeyVersion("java-erase", actor(), new Provisioning.KeyOptions(org, null, null, null, null, true));
+      prov.upsertFieldPolicy(actor(), map("service_name", service, "table_name", "patients", "column_name", "notes",
+          "classification", "sensitive", "key_label", "java-erase", "data_subject_scope", true));
+    }
+    String subject = uuid7();
+    List<String> row = List.of(uuid7());
+    Map<String, Object> v;
+    try (Engine engine = new Engine(engineConfig(service, null))) {
+      v = engine.protectSubjectField("patients", "notes", row, "note".getBytes(UTF_8), subject, org, null);
+    }
+    String requestId;
+    try (Erasure erasure = new Erasure(config(ERA))) {
+      erasure.setRetention(subject, "contract", actor(), org, "java-erase", "2030-01-01", null, null);
+      Map<String, Object> d = erasure.requestErasure(subject, "REQ-JAVA-1", "2026-12-28", actor(), org, "java-erase");
+      assertEquals(false, d.get("completed"));
+      requestId = (String) d.get("request_id");
+      List<Map<String, Object>> none = erasure.processDue("2030-01-01", actor(), 100);
+      assertTrue(none.stream().noneMatch(e -> subject.equals(e.get("data_subject_id"))), "the last retained day is kept");
+      List<Map<String, Object>> erased = erasure.processDue("2030-01-02", actor(), 100);
+      List<Map<String, Object>> mine = erased.stream().filter(e -> subject.equals(e.get("data_subject_id"))).toList();
+      assertEquals(1, mine.size());
+      assertEquals(Map.of("request_id", requestId, "org_id", org, "data_subject_id", subject, "key_label", "java-erase"),
+          mine.get(0));
+    }
+    try (Engine engine = new Engine(engineConfig(service, null))) {
+      reason("key_not_found", () -> engine.openSubjectField("patients", "notes", row, v, subject, null));
     }
   }
 }

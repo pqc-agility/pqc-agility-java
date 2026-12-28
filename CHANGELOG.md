@@ -8,6 +8,16 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ## [Unreleased]
 
+### Changed
+- **`Erasure.processDue` returns `List<Map<String, Object>>`** instead of `Object`: one map per
+  erased label, with `request_id`, `org_id`, `data_subject_id` and `key_label`, as in Python and
+  Node.js. Code that stored the result as `Object` still compiles; code compiled against an
+  earlier beta must be recompiled.
+
+### Added
+- The PostgreSQL tests cover erasure end to end: a deferred erasure is kept on the last retained
+  day and reported by `processDue` on the next.
+
 ## [0.1.0-beta.9] - 2026-12-28
 
 ### Changed (from the Rust core)
