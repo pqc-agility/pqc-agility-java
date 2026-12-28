@@ -103,6 +103,7 @@ jobs:
             echo "state: $state"
             case "$state" in
               VALIDATED) echo "Validated. Publish it at https://central.sonatype.com/publishing/deployments"; exit 0;;
+              PUBLISHING|PUBLISHED) echo "Already published"; exit 0;;
               FAILED) jq . <<<"$status"; exit 1;;
             esac
             sleep 20
