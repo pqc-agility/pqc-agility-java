@@ -136,6 +136,28 @@ class CoreTest {
   }
 
   @Test
+  void openFileWithAFileIdRefusesAnotherValidFile(@TempDir Path dir) throws IOException {
+    try (Core core = new Core(CORE)) {
+      String keys = importKeys(core, "docs");
+      String[] ids = {uuid7(), uuid7()};
+      for (int i = 0; i < 2; i++) {
+        try (OutputStream dst = Files.newOutputStream(dir.resolve("f" + i))) {
+          core.sealFile(keys, ids[i], new ByteArrayInputStream(random(5000 + i)), dst, 4096);
+        }
+      }
+      try (FileChannel src = FileChannel.open(dir.resolve("f0"))) {
+        assertEquals(5000, core.openFile(keys, src, new ByteArrayOutputStream(), ids[0]));
+      }
+      ByteArrayOutputStream written = new ByteArrayOutputStream();
+      try (FileChannel src = FileChannel.open(dir.resolve("f1"))) {
+        PqcaException e = assertThrows(PqcaException.class, () -> core.openFile(keys, src, written, ids[0]));
+        assertEquals("context_mismatch", e.reason());
+      }
+      assertEquals(0, written.size());
+    }
+  }
+
+  @Test
   void filesSealedFromAStreamOpenedFromAFileChangesRefused(@TempDir Path dir) throws IOException {
     try (Core core = new Core(CORE)) {
       String keys = importKeys(core, "docs");

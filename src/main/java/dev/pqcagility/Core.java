@@ -118,6 +118,13 @@ public final class Core extends Handle {
    * footer is read first) and writes the plaintext to dst. Every chunk is verified before its
    * plaintext is written. Returns the plaintext length. */
   public long openFile(String keysId, SeekableByteChannel src, OutputStream dst) {
+    return openFile(keysId, src, dst, null);
+  }
+
+  /** Like {@link #openFile(String, SeekableByteChannel, OutputStream)}, but with expectedFileId
+   * (the file_id stored with the object's reference) another file, even a valid one under the same
+   * keys, fails with context_mismatch before anything is written. */
+  public long openFile(String keysId, SeekableByteChannel src, OutputStream dst, String expectedFileId) {
     try {
       long end = src.size();
       if (end < 16) throw new PqcaException("invalid_request", "the sealed object is too short");
@@ -130,8 +137,9 @@ public final class Core extends Handle {
       }
       byte[] prefix = readAt(src, 0, (int) plen);
       byte[] footer = readAt(src, end - 8 - flen, (int) flen);
-      Map<String, Object> info = call("open_file_start", req("keys_id", keysId, "prefix_b64", b64(prefix),
-          "footer_b64", b64(footer)));
+      Map<String, Object> request = req("keys_id", keysId, "prefix_b64", b64(prefix), "footer_b64", b64(footer));
+      if (expectedFileId != null) request.put("file_id", expectedFileId);
+      Map<String, Object> info = call("open_file_start", request);
       Object state = info.get("file_state_id");
       try {
         long count = num(info.get("chunk_count"));
