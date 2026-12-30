@@ -9,6 +9,13 @@ says what to check when you update. Changes in the Rust core itself are in its
 ## [Unreleased]
 
 ### Added
+- **Legal hold records.** Each legal hold is recorded with its own identifier; a data subject can
+  have several, and its keys stay held until every one is released.
+  `Erasure.releaseLegalHold(dataSubjectId, actor, orgId, legalHoldId)` releases one hold by its
+  identifier; the three-argument form releases every open hold of the subject.
+- `Erasure.replayErasureEvents(sinceEpochMs)` (returns `Erasure.ReplayReport`): after a restore of
+  the subject keys from a backup, verifies the erasure event chain first, then deletes again what
+  was erased since and sets legal holds again from the records. Safe to repeat.
 - **Files through the engine.** `Engine.protectFile(src, dst, keyLabel, orgId[, chunkSize])` seals
   a stream under the current version of the label; the engine resolves the keys and makes the
   `file_id` (keep it with the object's reference). `Engine.openFile(src, dst, keyLabel, mode,
@@ -20,6 +27,17 @@ says what to check when you update. Changes in the Rust core itself are in its
 - `Core.openFileRange(...)`, and `Core.openFile(..., expectedFileId, mode)` (the other forms stay
   progressive, as before).
 - The result of `sealFile` and `protectFile` includes `object_length`.
+- `Erasure.verifyEventChain()` verifies the hash chain of erasure events: it throws if an event
+  was changed, removed, or inserted outside the library, and returns an `EventChainReport` with
+  `events` and `unchainedBeforeUpgrade` (events written before the database upgrade that added the
+  chain). Needs the Rust core from 0.1.0-beta.14 and the schema upgrade
+  `2026-12-erasure-chain.sql`.
+
+### Changed
+- `Erasure.setLegalHold(...)` returns `Erasure.LegalHold` (`legalHoldId`, `keys`) instead of the
+  number of keys, and `Erasure.releaseLegalHold(...)` returns `Erasure.HoldRelease`
+  (`holdsReleased`, `keys`). Needs the core library and database upgrade of the same release
+  (`2026-12-legal-holds.sql`).
 
 ## [0.1.0-beta.13] - 2026-12-30
 

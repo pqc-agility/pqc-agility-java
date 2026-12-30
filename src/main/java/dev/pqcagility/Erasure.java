@@ -33,16 +33,54 @@ public final class Erasure extends Handle {
         "key_label", keyLabel, "basis_ref", basisRef, "actor", actor)).get("released"));
   }
 
-  /** Places a legal hold on every key of a data subject; returns the number of keys. */
-  public long setLegalHold(String dataSubjectId, String reason, Actor actor, String orgId) {
-    return num(call("set_legal_hold", req("org_id", orgId, "data_subject_id", dataSubjectId, "reason", reason,
-        "actor", actor)).get("keys"));
+  /**
+   * A legal hold placed by {@link #setLegalHold}.
+   *
+   * @param legalHoldId the hold's identifier; give it to {@link #releaseLegalHold(String, Actor, String, String)}
+   *     to release this hold only
+   * @param keys the subject's keys now held
+   */
+  public record LegalHold(String legalHoldId, long keys) {}
+
+  /**
+   * Result of {@link #releaseLegalHold}.
+   *
+   * @param holdsReleased hold records closed
+   * @param keys keys released: 0 while another hold on the subject stays open
+   */
+  public record HoldRelease(long holdsReleased, long keys) {}
+
+  /**
+   * Result of {@link #replayErasureEvents(long)}.
+   *
+   * @param keysDeleted subject keys deleted again
+   * @param holdChanges subject keys whose legal hold was set or released again from the hold records
+   */
+  public record ReplayReport(long keysDeleted, long holdChanges) {}
+
+  /**
+   * Places a legal hold on a data subject: records it, with its own identifier, and holds every key of the subject;
+   * erasure waits until every hold on the subject is released. The reason must not contain personal data.
+   */
+  public LegalHold setLegalHold(String dataSubjectId, String reason, Actor actor, String orgId) {
+    Map<String, Object> r = call("set_legal_hold", req("org_id", orgId, "data_subject_id", dataSubjectId,
+        "reason", reason, "actor", actor));
+    return new LegalHold(str(r.get("legal_hold_id")), num(r.get("keys")));
   }
 
-  /** Releases a legal hold; a waiting erasure runs at the next processDue. */
-  public long releaseLegalHold(String dataSubjectId, Actor actor, String orgId) {
-    return num(call("release_legal_hold", req("org_id", orgId, "data_subject_id", dataSubjectId, "actor", actor))
-        .get("keys"));
+  /** Releases every open legal hold of a data subject; see {@link #releaseLegalHold(String, Actor, String, String)}. */
+  public HoldRelease releaseLegalHold(String dataSubjectId, Actor actor, String orgId) {
+    return releaseLegalHold(dataSubjectId, actor, orgId, null);
+  }
+
+  /**
+   * Releases the hold {@code legalHoldId}, or every open hold of the subject when it is null. The keys stay held while
+   * another hold is open; otherwise a waiting erasure runs at the next processDue.
+   */
+  public HoldRelease releaseLegalHold(String dataSubjectId, Actor actor, String orgId, String legalHoldId) {
+    Map<String, Object> r = call("release_legal_hold", req("org_id", orgId, "data_subject_id", dataSubjectId,
+        "legal_hold_id", legalHoldId, "actor", actor));
+    return new HoldRelease(num(r.get("holds_released")), num(r.get("keys")));
   }
 
   /** Requests erasure (keyLabel null: every label): erases what nothing keeps, defers the rest. */
@@ -77,5 +115,32 @@ public final class Erasure extends Handle {
   public long reinstate(String dataSubjectId, String keyLabel, Actor actor, String orgId) {
     return num(call("reinstate", req("org_id", orgId, "data_subject_id", dataSubjectId, "key_label", keyLabel,
         "actor", actor)).get("reinstated"));
+  }
+
+  /**
+   * Result of {@link #verifyEventChain()}.
+   *
+   * @param events chained events, all checked
+   * @param unchainedBeforeUpgrade events written before the database upgrade that added the chain: counted, not
+   *     checked
+   */
+  public record EventChainReport(long events, long unchainedBeforeUpgrade) {}
+
+  /**
+   * Verifies the erasure event hash chain; throws if an event was changed, removed, or inserted outside the library.
+   */
+  public EventChainReport verifyEventChain() {
+    Map<String, Object> r = call("verify_event_chain", req());
+    return new EventChainReport(num(r.get("events")), num(r.get("unchained_before_upgrade")));
+  }
+
+  /**
+   * After a restore of the subject keys from a backup taken at {@code sinceEpochMs} (milliseconds since the Unix
+   * epoch): verifies the event chain first (throws if it fails), then deletes again every key erased since and every
+   * key with a tombstone, and sets legal holds again from the hold records. Safe to repeat.
+   */
+  public ReplayReport replayErasureEvents(long sinceEpochMs) {
+    Map<String, Object> r = call("replay_erasure_events", req("since_epoch_ms", sinceEpochMs));
+    return new ReplayReport(num(r.get("keys_deleted")), num(r.get("hold_changes")));
   }
 }

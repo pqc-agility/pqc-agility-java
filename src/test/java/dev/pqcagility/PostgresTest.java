@@ -7,6 +7,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -320,6 +321,18 @@ class PostgresTest {
       assertEquals(1, mine.size());
       assertEquals(Map.of("request_id", requestId, "org_id", org, "data_subject_id", subject, "key_label", "java-erase"),
           mine.get(0));
+      // Two holds on one subject: each has its own record; releasing one leaves the other.
+      Erasure.LegalHold h1 = erasure.setLegalHold(subject, "Litigation hold LH-1", actor(), org);
+      Erasure.LegalHold h2 = erasure.setLegalHold(subject, "Regulator hold RH-1", actor(), org);
+      assertNotEquals(h1.legalHoldId(), h2.legalHoldId());
+      assertEquals(new Erasure.HoldRelease(1, 0), erasure.releaseLegalHold(subject, actor(), org, h1.legalHoldId()));
+      assertEquals(1, erasure.releaseLegalHold(subject, actor(), org).holdsReleased());
+      Erasure.EventChainReport chain = erasure.verifyEventChain();
+      assertTrue(chain.events() >= 7, chain.toString());
+      assertEquals(0, chain.unchainedBeforeUpgrade());
+      // Replay checks the chain first; the counts cover the whole database.
+      Erasure.ReplayReport replay = erasure.replayErasureEvents(0L);
+      assertTrue(replay.keysDeleted() >= 0 && replay.holdChanges() >= 0, replay.toString());
     }
     try (Engine engine = new Engine(engineConfig(service, null))) {
       reason("key_not_found", () -> engine.openSubjectField("patients", "notes", row, v, subject, null));
