@@ -140,6 +140,18 @@ class PostgresTest {
     PqcaException t = assertThrows(PqcaException.class, () -> engine.openField("customers", "email", List.of(row), tampered));
     assertFalse(t.getMessage().contains("Alice"));
     reason("unsupported", () -> engine.call("no_such_operation", Map.of()));
+    // Failures are counted for monitoring (an unknown operation is not an engine failure).
+    Map<String, Object> counts = engine.securityCounts();
+    @SuppressWarnings("unchecked")
+    Map<String, Object> byOperation = (Map<String, Object>) counts.get("by_operation");
+    assertEquals(2L, ((Number) byOperation.get("open_field")).longValue());
+    assertEquals(1L, ((Number) byOperation.get("count_subject_values")).longValue());
+    assertTrue(((Number) counts.get("failures")).longValue() >= 3, counts.toString());
+    // Cached keys dropped at once (one label, then all) reload on the next use.
+    engine.invalidateKeys("java-contact", org);
+    engine.invalidateKeys(null, null);
+    assertArrayEquals("Alice@Example.com".getBytes(UTF_8), engine.openField("customers", "email", List.of(row), stored));
+    reason("invalid_request", () -> engine.invalidateKeys(null, org));
 
     // Many threads share the handle.
     ExecutorService pool = Executors.newFixedThreadPool(16);

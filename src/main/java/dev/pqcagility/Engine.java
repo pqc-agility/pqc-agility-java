@@ -114,6 +114,20 @@ public final class Engine extends Handle {
     call("clear_wire_cache", req());
   }
 
+  /** Drops cached keys at once: every key when keyLabel is null, otherwise every version of the
+   * label (of one organization when orgId is not null). Call it when your queue or notification
+   * says a key was revoked, disabled or destroyed; the next use reloads the key and checks its
+   * status. */
+  public void invalidateKeys(String keyLabel, String orgId) {
+    call("invalidate_keys", req("key_label", keyLabel, "org_id", orgId));
+  }
+
+  /** Failures since the engine opened: {@code since_ms}, {@code failures}, {@code by_reason}
+   * and {@code by_operation}. Read them on your own schedule and export them to your monitoring. */
+  public Map<String, Object> securityCounts() {
+    return call("security_counts", req());
+  }
+
   /** One batch of a rotation job: {@code rotated}, {@code failed}, {@code next_after} and
    * {@code done}. layout says where the values are: {@code {"kind": "inline", "table",
    * "pk_columns", "fields": [{"column", "searchable"}]}} for columns in the business table, or
