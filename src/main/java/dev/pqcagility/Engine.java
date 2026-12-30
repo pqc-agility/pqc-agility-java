@@ -2,6 +2,9 @@ package dev.pqcagility;
 
 import static dev.pqcagility.Pqca.req;
 
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.channels.SeekableByteChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +46,46 @@ public final class Engine extends Handle {
   }
 
   /** Blind indexes to search a column for value, one per usable key version. */
+  // ---- Files (Blueprint Section 9.4): the engine resolves the keys by key label.
+
+  /** Seals src under the current version of keyLabel and writes the sealed object to dst.
+   * Returns file_id (a new UUIDv7: keep it with the object's reference), binding,
+   * file_signature_b64, chunk_count, plaintext_length and object_length. orgId may be null.
+   * Neither stream is closed. */
+  public Map<String, Object> protectFile(InputStream src, OutputStream dst, String keyLabel, String orgId,
+      int chunkSize) {
+    Map<String, Object> start = req("key_label", keyLabel);
+    if (orgId != null) start.put("org_id", orgId);
+    return FileSteps.seal(this, start, src, dst, chunkSize);
+  }
+
+  public Map<String, Object> protectFile(InputStream src, OutputStream dst, String keyLabel, String orgId) {
+    return protectFile(src, dst, keyLabel, orgId, 1024 * 1024);
+  }
+
+  /** Opens the sealed object in src (a channel that can seek) into dst; returns the plaintext
+   * length. The object's key label must be keyLabel (binding_mismatch otherwise); with
+   * expectedFileId (may be null), another file fails with context_mismatch before anything is
+   * written. WHOLE_FILE checks every chunk before writing any plaintext; PROGRESSIVE writes each
+   * chunk once it is checked, so if this throws, discard what was written. */
+  public long openFile(SeekableByteChannel src, OutputStream dst, String keyLabel, FileVerificationMode mode,
+      String expectedFileId) {
+    return FileSteps.open(this, req("key_label", keyLabel), src, dst, mode, expectedFileId);
+  }
+
+  /** {@link #openFile(SeekableByteChannel, OutputStream, String, FileVerificationMode, String)}
+   * in WHOLE_FILE mode, without an expected file id. */
+  public long openFile(SeekableByteChannel src, OutputStream dst, String keyLabel) {
+    return openFile(src, dst, keyLabel, FileVerificationMode.WHOLE_FILE, null);
+  }
+
+  /** Writes length plaintext bytes from offset of the sealed object in src to dst, reading only
+   * the chunks that hold them; returns the number of bytes written. expectedFileId may be null. */
+  public long openFileRange(SeekableByteChannel src, long offset, long length, OutputStream dst, String keyLabel,
+      String expectedFileId) {
+    return FileSteps.range(this, req("key_label", keyLabel), src, offset, length, dst, expectedFileId);
+  }
+
   public List<String> blindIndexQuery(String table, String column, String value, String orgId) {
     Object r = call("blind_index_query", req("table", table, "column", column, "value", value, "org_id", orgId))
         .get("blind_indexes");

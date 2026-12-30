@@ -158,6 +158,55 @@ class CoreTest {
   }
 
   @Test
+  void rangesAndWholeFileOrProgressiveOpening(@TempDir Path dir) throws IOException {
+    try (Core core = new Core(CORE)) {
+      String keys = importKeys(core, "docs");
+      byte[] data = random(4096 * 3 + 7);
+      String id = uuid7();
+      Path sealed = dir.resolve("s");
+      try (OutputStream dst = Files.newOutputStream(sealed)) {
+        Map<String, Object> info = core.sealFile(keys, id, new ByteArrayInputStream(data), dst, 4096);
+        dst.flush();
+        assertEquals(String.valueOf(Files.size(sealed)), String.valueOf(info.get("object_length")));
+      }
+      for (int[] r : new int[][] {{0, 1}, {4090, 20}, {4096, 4096}, {0, data.length}, {data.length - 3, 3}}) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (FileChannel src = FileChannel.open(sealed)) {
+          assertEquals(r[1], core.openFileRange(keys, src, r[0], r[1], out, id));
+        }
+        assertArrayEquals(Arrays.copyOfRange(data, r[0], r[0] + r[1]), out.toByteArray());
+      }
+      for (int[] r : new int[][] {{data.length, 1}, {5, 0}}) {
+        try (FileChannel src = FileChannel.open(sealed)) {
+          reason("invalid_input", () -> core.openFileRange(keys, src, r[0], r[1], new ByteArrayOutputStream(), null));
+        }
+      }
+      for (FileVerificationMode mode : FileVerificationMode.values()) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (FileChannel src = FileChannel.open(sealed)) {
+          assertEquals(data.length, core.openFile(keys, src, out, id, mode));
+        }
+        assertArrayEquals(data, out.toByteArray());
+      }
+      // A changed third chunk: WHOLE_FILE writes nothing; PROGRESSIVE has written the first two.
+      byte[] obj = Files.readAllBytes(sealed);
+      obj[obj.length - 2000] ^= 1;
+      Path changed = dir.resolve("changed");
+      Files.write(changed, obj);
+      for (FileVerificationMode mode : FileVerificationMode.values()) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (FileChannel src = FileChannel.open(changed)) {
+          assertThrows(PqcaException.class, () -> core.openFile(keys, src, out, null, mode));
+        }
+        assertEquals(mode == FileVerificationMode.WHOLE_FILE ? 0 : 8192, out.size(), mode.wireName());
+      }
+      try (FileChannel src = FileChannel.open(sealed)) {
+        reason("invalid_request", () -> core.openFile(keys, src, new ByteArrayOutputStream(), null, null));
+      }
+    }
+  }
+
+  @Test
   void filesSealedFromAStreamOpenedFromAFileChangesRefused(@TempDir Path dir) throws IOException {
     try (Core core = new Core(CORE)) {
       String keys = importKeys(core, "docs");

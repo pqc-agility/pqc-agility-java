@@ -153,6 +153,37 @@ class PostgresTest {
     assertArrayEquals("Alice@Example.com".getBytes(UTF_8), engine.openField("customers", "email", List.of(row), stored));
     reason("invalid_request", () -> engine.invalidateKeys(null, org));
 
+    // Files by key label: the engine resolves the keys and makes the file_id.
+    byte[] document = new byte[3 * 4096 + 7];
+    new java.security.SecureRandom().nextBytes(document);
+    Path sealedFile = dir.resolve("sealed");
+    Map<String, Object> info;
+    try (java.io.OutputStream out = Files.newOutputStream(sealedFile)) {
+      info = engine.protectFile(new java.io.ByteArrayInputStream(document), out, "java-contact", org, 4096);
+    }
+    String fileId = (String) info.get("file_id");
+    assertEquals("4", String.valueOf(info.get("chunk_count")));
+    assertEquals(String.valueOf(Files.size(sealedFile)), String.valueOf(info.get("object_length")));
+    for (FileVerificationMode mode : FileVerificationMode.values()) {
+      var plain = new java.io.ByteArrayOutputStream();
+      try (var src = java.nio.channels.FileChannel.open(sealedFile)) {
+        assertEquals(document.length, engine.openFile(src, plain, "java-contact", mode, fileId));
+      }
+      assertArrayEquals(document, plain.toByteArray());
+    }
+    var part = new java.io.ByteArrayOutputStream();
+    try (var src = java.nio.channels.FileChannel.open(sealedFile)) {
+      assertEquals(20, engine.openFileRange(src, 4090, 20, part, "java-contact", fileId));
+    }
+    assertArrayEquals(java.util.Arrays.copyOfRange(document, 4090, 4110), part.toByteArray());
+    try (var src = java.nio.channels.FileChannel.open(sealedFile)) {
+      reason("binding_mismatch", () -> engine.openFile(src, new java.io.ByteArrayOutputStream(), "java-other"));
+    }
+    try (var src = java.nio.channels.FileChannel.open(sealedFile)) {
+      reason("context_mismatch", () -> engine.openFile(src, new java.io.ByteArrayOutputStream(), "java-contact",
+          FileVerificationMode.WHOLE_FILE, uuid7()));
+    }
+
     // Many threads share the handle.
     ExecutorService pool = Executors.newFixedThreadPool(16);
     try {

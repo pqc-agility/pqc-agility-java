@@ -5,8 +5,6 @@ import static dev.pqcagility.Pqca.req;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,38 +74,9 @@ public final class Core extends Handle {
   // ---- Files
 
   /** Seals a file: reads src to its end and writes the sealed object to dst. Returns the file's
-   * details (digest, chunk count, length). Neither stream is closed. */
+   * details (digest, chunk count, lengths). Neither stream is closed. */
   public Map<String, Object> sealFile(String keysId, String fileId, InputStream src, OutputStream dst, int chunkSize) {
-    Map<String, Object> start = call("seal_file_start", req("keys_id", keysId, "file_id", fileId,
-        "chunk_size", chunkSize));
-    Object state = start.get("file_state_id");
-    Map<String, Object> r;
-    try {
-      dst.write(unb64(start.get("prefix_b64")));
-      byte[] cur = readFully(src, chunkSize);
-      while (true) {
-        byte[] next = cur.length == chunkSize ? readFully(src, chunkSize) : new byte[0];
-        boolean last = next.length == 0;
-        if (cur.length > 0 || last) {
-          Map<String, Object> c = call("seal_file_chunk", req("file_state_id", state,
-              "plaintext_b64", b64(cur), "is_final", last));
-          dst.write(unb64(c.get("ciphertext_b64")));
-        }
-        if (last) break;
-        cur = next;
-      }
-      r = call("seal_file_finish", req("file_state_id", state));
-    } catch (IOException | RuntimeException e) {
-      call("file_close", req("file_state_id", state));
-      if (e instanceof IOException io) throw new UncheckedIOException(io);
-      throw (RuntimeException) e;
-    }
-    try {
-      dst.write(unb64(r.remove("suffix_b64")));
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
-    return r;
+    return FileSteps.seal(this, req("keys_id", keysId, "file_id", fileId), src, dst, chunkSize);
   }
 
   public Map<String, Object> sealFile(String keysId, String fileId, InputStream src, OutputStream dst) {
@@ -116,7 +85,7 @@ public final class Core extends Handle {
 
   /** Opens a sealed file read from src (a channel that can seek, such as a FileChannel: the
    * footer is read first) and writes the plaintext to dst. Every chunk is verified before its
-   * plaintext is written. Returns the plaintext length. */
+   * plaintext is written (progressive). Returns the plaintext length. */
   public long openFile(String keysId, SeekableByteChannel src, OutputStream dst) {
     return openFile(keysId, src, dst, null);
   }
@@ -125,69 +94,23 @@ public final class Core extends Handle {
    * (the file_id stored with the object's reference) another file, even a valid one under the same
    * keys, fails with context_mismatch before anything is written. */
   public long openFile(String keysId, SeekableByteChannel src, OutputStream dst, String expectedFileId) {
-    try {
-      long end = src.size();
-      if (end < 16) throw new PqcaException("invalid_request", "the sealed object is too short");
-      // Lengths are unsigned 64-bit numbers from the object itself: bounded before any arithmetic.
-      long plen = within(call("file_prefix_length", req("head_b64", b64(readAt(src, 0, 8)))).get("length"), end);
-      long flen = within(call("file_footer_length", req("tail_b64", b64(readAt(src, end - 8, 8)))).get("length"), end);
-      if (plen > end - 8 - flen) throw new PqcaException("invalid_request", "the sealed object is truncated");
-      if (plen > Integer.MAX_VALUE || flen > Integer.MAX_VALUE) {
-        throw new PqcaException("size_limit_exceeded", "the sealed object's header is too large");
-      }
-      byte[] prefix = readAt(src, 0, (int) plen);
-      byte[] footer = readAt(src, end - 8 - flen, (int) flen);
-      Map<String, Object> request = req("keys_id", keysId, "prefix_b64", b64(prefix), "footer_b64", b64(footer));
-      if (expectedFileId != null) request.put("file_id", expectedFileId);
-      Map<String, Object> info = call("open_file_start", request);
-      Object state = info.get("file_state_id");
-      try {
-        long count = num(info.get("chunk_count"));
-        for (long index = 0; index < count; index++) {
-          Map<String, Object> loc = call("file_chunk_location", req("file_state_id", state, "index", index));
-          long offset = within(loc.get("offset"), end);
-          long length = within(loc.get("length"), end - offset);
-          if (length > Integer.MAX_VALUE) throw new PqcaException("size_limit_exceeded", "a chunk is too large");
-          byte[] ct = readAt(src, offset, (int) length);
-          Map<String, Object> r = call("open_file_chunk", req("file_state_id", state, "index", index,
-              "ciphertext_b64", b64(ct)));
-          dst.write(unb64(r.get("plaintext_b64")));
-        }
-      } finally {
-        call("file_close", req("file_state_id", state));
-      }
-      return num(info.get("plaintext_length"));
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
+    return openFile(keysId, src, dst, expectedFileId, FileVerificationMode.PROGRESSIVE);
   }
 
-  /** A length the library read from a sealed object, if it is at most max; otherwise invalid_request. */
-  private static long within(Object v, long max) {
-    java.math.BigInteger n;
-    try {
-      n = new java.math.BigInteger(String.valueOf(v));
-    } catch (NumberFormatException e) {
-      throw new PqcaException("internal", "the library answered without the expected number");
-    }
-    if (n.signum() < 0 || n.compareTo(java.math.BigInteger.valueOf(max)) > 0) {
-      throw new PqcaException("invalid_request", "the sealed object is truncated");
-    }
-    return n.longValueExact();
+  /** Like {@link #openFile(String, SeekableByteChannel, OutputStream, String)}, in the given mode:
+   * WHOLE_FILE checks every chunk before writing any plaintext; PROGRESSIVE writes each chunk
+   * once it is checked, so if this throws, discard what was written. */
+  public long openFile(String keysId, SeekableByteChannel src, OutputStream dst, String expectedFileId,
+      FileVerificationMode mode) {
+    return FileSteps.open(this, req("keys_id", keysId), src, dst, mode, expectedFileId);
   }
 
-  private static byte[] readFully(InputStream in, int n) throws IOException {
-    return in.readNBytes(n);
-  }
-
-  /** Exactly length bytes at position, or invalid_request. */
-  private static byte[] readAt(SeekableByteChannel ch, long position, int length) throws IOException {
-    ByteBuffer buf = ByteBuffer.allocate(length);
-    ch.position(position);
-    while (buf.hasRemaining()) {
-      if (ch.read(buf) <= 0) throw new PqcaException("invalid_request", "the sealed object is truncated");
-    }
-    return buf.array();
+  /** Writes length plaintext bytes from offset of the sealed object in src to dst, reading only
+   * the chunks that hold them (the file signature first, then each chunk checked). Returns the
+   * number of bytes written. expectedFileId may be null. */
+  public long openFileRange(String keysId, SeekableByteChannel src, long offset, long length, OutputStream dst,
+      String expectedFileId) {
+    return FileSteps.range(this, req("keys_id", keysId), src, offset, length, dst, expectedFileId);
   }
 
   // ---- Mode C
