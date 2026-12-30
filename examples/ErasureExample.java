@@ -27,7 +27,6 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,14 +88,13 @@ public class ErasureExample {
       if (!emailNow.startsWith("refused")) throw new IllegalStateException("an erased value opened");
       System.out.println("tax ID: " + opens(engine, customer, "tax_id", taxId));
 
-      // The scheduled job, run on the first day after the retention ends, erases the rest and
-      // reports the labels, so the application can clear their blind indexes.
-      List<Object> labels = new ArrayList<>();
-      for (Object e : (List<?>) erasure.processDue("2032-01-01", actor("JOB"), 100)) {
-        Map<?, ?> erased = (Map<?, ?>) e;
-        if (customer.equals(erased.get("data_subject_id"))) labels.add(erased.get("key_label"));
-      }
-      System.out.println("erased on 2032-01-01: " + Json.write(labels));
+      // In production, a daily job runs processDue(today, ...) over every pending request and
+      // reports the labels it erased, so the application can clear their blind indexes. A shared
+      // database may hold other pending requests, so this example processes only its own: the
+      // same request again, dated the first day after the retention ends, returns the existing
+      // request and erases the rest.
+      Map<String, Object> done = erasure.requestErasure(customer, "DSR-2026-001", "2032-01-01", operator, org, null);
+      System.out.println("erased on 2032-01-01: " + Json.write(done.get("erased")));
       String taxNow = opens(engine, customer, "tax_id", taxId);
       System.out.println("tax ID: " + taxNow);
       if (!taxNow.startsWith("refused")) throw new IllegalStateException("an erased value opened");

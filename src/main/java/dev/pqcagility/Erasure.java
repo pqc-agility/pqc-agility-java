@@ -51,7 +51,7 @@ public final class Erasure extends Handle {
   public record HoldRelease(long holdsReleased, long keys) {}
 
   /**
-   * Result of {@link #replayErasureEvents(long)}.
+   * Result of {@link #replayErasureEvents(long, Actor)}.
    *
    * @param keysDeleted subject keys deleted again
    * @param holdChanges subject keys whose legal hold was set or released again from the hold records
@@ -123,24 +123,33 @@ public final class Erasure extends Handle {
    * @param events chained events, all checked
    * @param unchainedBeforeUpgrade events written before the database upgrade that added the chain: counted, not
    *     checked
+   * @param lastRowHash the chain's last hash (64 hex digits; 64 zeros while the chain is empty)
+   * @param lastErasureEventId the last event in the chain, or {@code null}
    */
-  public record EventChainReport(long events, long unchainedBeforeUpgrade) {}
+  public record EventChainReport(long events, long unchainedBeforeUpgrade, String lastRowHash,
+      String lastErasureEventId) {}
 
   /**
-   * Verifies the erasure event hash chain; throws if an event was changed, removed, or inserted outside the library.
+   * Verifies the erasure event hash chain; throws if an event was changed or inserted outside the library, if an
+   * event or the chain head is missing, or if the events written before the chain began changed. Keep
+   * {@code lastRowHash} and {@code events} outside the database and compare them next time: a smaller count or an
+   * older hash means events were removed and the head was set back.
    */
   public EventChainReport verifyEventChain() {
     Map<String, Object> r = call("verify_event_chain", req());
-    return new EventChainReport(num(r.get("events")), num(r.get("unchained_before_upgrade")));
+    return new EventChainReport(num(r.get("events")), num(r.get("unchained_before_upgrade")),
+        (String) r.get("last_row_hash"), (String) r.get("last_erasure_event_id"));
   }
 
   /**
    * After a restore of the subject keys from a backup taken at {@code sinceEpochMs} (milliseconds since the Unix
-   * epoch): verifies the event chain first (throws if it fails), then deletes again every key erased since and every
-   * key with a tombstone, and sets legal holds again from the hold records. Safe to repeat.
+   * epoch, not later than now): verifies the event chain first (throws if it fails), then deletes again every key
+   * erased since (a key created after its erasure is kept) and every key with a tombstone, and sets legal holds again
+   * from the hold records. Each data subject whose keys changed gets a {@code replayed} event recorded under
+   * {@code actor}. Safe to repeat.
    */
-  public ReplayReport replayErasureEvents(long sinceEpochMs) {
-    Map<String, Object> r = call("replay_erasure_events", req("since_epoch_ms", sinceEpochMs));
+  public ReplayReport replayErasureEvents(long sinceEpochMs, Actor actor) {
+    Map<String, Object> r = call("replay_erasure_events", req("since_epoch_ms", sinceEpochMs, "actor", actor));
     return new ReplayReport(num(r.get("keys_deleted")), num(r.get("hold_changes")));
   }
 }

@@ -309,6 +309,7 @@ class PostgresTest {
       v = engine.protectSubjectField("patients", "notes", row, "note".getBytes(UTF_8), subject, org, null);
     }
     String requestId;
+    long since = System.currentTimeMillis();
     try (Erasure erasure = new Erasure(config(ERA))) {
       erasure.setRetention(subject, "contract", actor(), org, "java-erase", "2030-01-01", null, null);
       Map<String, Object> d = erasure.requestErasure(subject, "REQ-JAVA-1", "2026-12-28", actor(), org, "java-erase");
@@ -330,9 +331,15 @@ class PostgresTest {
       Erasure.EventChainReport chain = erasure.verifyEventChain();
       assertTrue(chain.events() >= 7, chain.toString());
       assertEquals(0, chain.unchainedBeforeUpgrade());
+      assertTrue(chain.lastRowHash().matches("[0-9a-f]{64}"), chain.toString());
+      assertNotNull(chain.lastErasureEventId());
       // Replay checks the chain first; the counts cover the whole database.
-      Erasure.ReplayReport replay = erasure.replayErasureEvents(0L);
+      Erasure.ReplayReport replay = erasure.replayErasureEvents(since, actor());
       assertTrue(replay.keysDeleted() >= 0 && replay.holdChanges() >= 0, replay.toString());
+      // A time in seconds, or in the future, is refused.
+      for (long bad : new long[] {since / 1000, since + 3_600_000}) {
+        reason("invalid_request", () -> erasure.replayErasureEvents(bad, actor()));
+      }
     }
     try (Engine engine = new Engine(engineConfig(service, null))) {
       reason("key_not_found", () -> engine.openSubjectField("patients", "notes", row, v, subject, null));
