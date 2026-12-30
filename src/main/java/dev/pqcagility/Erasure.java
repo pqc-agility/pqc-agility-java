@@ -130,10 +130,11 @@ public final class Erasure extends Handle {
       String lastErasureEventId) {}
 
   /**
-   * Verifies the erasure event hash chain; throws if an event was changed or inserted outside the library, if an
-   * event or the chain head is missing, or if the events written before the chain began changed. Keep
-   * {@code lastRowHash} and {@code events} outside the database and compare them next time: a smaller count or an
-   * older hash means events were removed and the head was set back.
+   * Verifies the erasure event hash chain; throws if an event was changed outside the library or inserted between
+   * two others, if an event or the chain head is missing, or if the events written before the chain began changed.
+   * Keep {@code lastRowHash} and {@code events} outside the database: at the next verification the saved hash must
+   * still be in the chain as the hash of event number {@code events}; if not, or if {@code events} fell, events
+   * were removed and the head was set back.
    */
   public EventChainReport verifyEventChain() {
     Map<String, Object> r = call("verify_event_chain", req());
