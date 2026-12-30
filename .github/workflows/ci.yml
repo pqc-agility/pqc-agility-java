@@ -107,7 +107,9 @@ jobs:
 
   alpine:
     # The Rust core's released musl library, as a user on Alpine gets it: downloaded from the
-    # release the rust submodule points at, and checked against its SHA256SUMS.
+    # latest release and checked against its SHA256SUMS. Between releases, when the core's sources
+    # at the rust submodule differ from that release, the library is built from those sources in
+    # the image of the Rust release workflow instead.
     name: Java 25 on Alpine (musl)
     runs-on: ubuntu-24.04
     steps:
@@ -115,7 +117,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Download the musl library and check its SHA-256
+      - name: The released musl library, checked against its SHA-256 (or built between releases)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -124,8 +126,16 @@ jobs:
           release=$(gh release list -R pqc-agility/pqc-agility-rust -L 1 --json tagName -q '.[0].tagName')
           test -n "$release" || { echo "no release of pqc-agility-rust" >&2; exit 1; }
           git -C rust fetch -q --depth 1 origin "refs/tags/$release:refs/tags/$release"
-          git -C rust diff --quiet "$release" HEAD -- Cargo.lock ':(glob)crates/**' ':(exclude,glob)crates/*/tests/**' \
-            || { echo "the core's sources at the rust submodule differ from $release: no released library matches" >&2; exit 1; }
+          if ! git -C rust diff --quiet "$release" HEAD -- Cargo.lock ':(glob)crates/**' ':(exclude,glob)crates/*/tests/**'; then
+            echo "::notice::the core's sources at the rust submodule differ from $release: building the musl library from them"
+            docker run --rm -e RUSTFLAGS="-C target-feature=-crt-static" -v "$PWD/rust":/work -w /work \
+              quay.io/pypa/musllinux_1_2_x86_64@sha256:2454dbb78e7ce3bc46ecdaf503d16b54cf01b334b2b445e1d323d8b86be48894 bash -euo pipefail -c '
+                curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+                . "$HOME/.cargo/env"
+                cargo build --locked -p pqc-agility-ffi'
+            cp rust/target/debug/libpqc_agility.so "$RUNNER_TEMP/libpqc_agility.so"
+            exit 0
+          fi
           name="pqc-agility-c-${release#v}-x86_64-linux-musl"
           mkdir -p "$RUNNER_TEMP/lib"
           gh release download "$release" -R pqc-agility/pqc-agility-rust --pattern "$name.tar.gz" --pattern SHA256SUMS --dir "$RUNNER_TEMP/lib"
