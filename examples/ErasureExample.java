@@ -64,17 +64,17 @@ public class ErasureExample {
 
       // ---- A legal hold keeps everything; released, erasure can go ahead
       Erasure.LegalHold hold = erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), org);
-      Map<String, Object> decision = erasure.requestErasure(customer, "DSR-2026-000", "2026-12-22",
-          actor("DSR-2026-000"), org, null);
+      Map<String, Object> decision = erasure.requestErasureAllLabels(customer, "DSR-2026-000", "2026-12-22",
+          actor("DSR-2026-000"), org);
       System.out.println("legal hold " + hold.legalHoldId() + " on " + hold.keys() + " keys: erased now "
           + Json.write(decision.get("erased")));
       erasure.cancelRequest((String) decision.get("request_id"), "superseded", actor("DSR-2026-000"));
-      erasure.releaseLegalHold(customer, actor("LH-12"), org, hold.legalHoldId());
+      erasure.releaseLegalHold(customer, hold.legalHoldId(), actor("LH-12"), org);
 
       // ---- The erasure service: retention first, then the customer's request
       Actor operator = actor("DSR-2026-001");
       erasure.setRetention(customer, "AML record keeping", operator, org, "kyc-pii", "2031-12-31", null, null);
-      decision = erasure.requestErasure(customer, "DSR-2026-001", "2026-12-22", operator, org, null);
+      decision = erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2026-12-22", operator, org);
       System.out.println("erased now: " + Json.write(decision.get("erased")));
       for (Object d : (List<?>) decision.get("deferred")) {
         Map<?, ?> deferred = (Map<?, ?>) d;
@@ -93,7 +93,7 @@ public class ErasureExample {
       // database may hold other pending requests, so this example processes only its own: the
       // same request again, dated the first day after the retention ends, returns the existing
       // request and erases the rest.
-      Map<String, Object> done = erasure.requestErasure(customer, "DSR-2026-001", "2032-01-01", operator, org, null);
+      Map<String, Object> done = erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, org);
       System.out.println("erased on 2032-01-01: " + Json.write(done.get("erased")));
       String taxNow = opens(engine, customer, "tax_id", taxId);
       System.out.println("tax ID: " + taxNow);

@@ -312,7 +312,7 @@ class PostgresTest {
     long since = System.currentTimeMillis();
     try (Erasure erasure = new Erasure(config(ERA))) {
       erasure.setRetention(subject, "contract", actor(), org, "java-erase", "2030-01-01", null, null);
-      Map<String, Object> d = erasure.requestErasure(subject, "REQ-JAVA-1", "2026-12-28", actor(), org, "java-erase");
+      Map<String, Object> d = erasure.requestErasure(subject, "java-erase", "REQ-JAVA-1", "2026-12-28", actor(), org);
       assertEquals(false, d.get("completed"));
       requestId = (String) d.get("request_id");
       List<Map<String, Object>> none = erasure.processDue("2030-01-01", actor(), 100);
@@ -326,8 +326,15 @@ class PostgresTest {
       Erasure.LegalHold h1 = erasure.setLegalHold(subject, "Litigation hold LH-1", actor(), org);
       Erasure.LegalHold h2 = erasure.setLegalHold(subject, "Regulator hold RH-1", actor(), org);
       assertNotEquals(h1.legalHoldId(), h2.legalHoldId());
-      assertEquals(new Erasure.HoldRelease(1, 0), erasure.releaseLegalHold(subject, actor(), org, h1.legalHoldId()));
-      assertEquals(1, erasure.releaseLegalHold(subject, actor(), org).holdsReleased());
+      assertEquals(new Erasure.HoldRelease(1, 0), erasure.releaseLegalHold(subject, h1.legalHoldId(), actor(), org));
+      // A null or empty hold id or label is refused, never read as "all".
+      for (String bad : new String[] {null, ""}) {
+        assertEquals("invalid_request", assertThrows(PqcaException.class,
+            () -> erasure.releaseLegalHold(subject, bad, actor(), org)).reason());
+        assertEquals("invalid_request", assertThrows(PqcaException.class,
+            () -> erasure.requestErasure(subject, bad, "REQ-JAVA-N", "2026-12-30", actor(), org)).reason());
+      }
+      assertEquals(1, erasure.releaseAllLegalHolds(subject, actor(), org).holdsReleased());
       Erasure.EventChainReport chain = erasure.verifyEventChain();
       assertTrue(chain.events() >= 7, chain.toString());
       assertEquals(0, chain.unchainedBeforeUpgrade());

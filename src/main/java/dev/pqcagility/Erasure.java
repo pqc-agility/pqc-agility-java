@@ -36,7 +36,7 @@ public final class Erasure extends Handle {
   /**
    * A legal hold placed by {@link #setLegalHold}.
    *
-   * @param legalHoldId the hold's identifier; give it to {@link #releaseLegalHold(String, Actor, String, String)}
+   * @param legalHoldId the hold's identifier; give it to {@link #releaseLegalHold(String, String, Actor, String)}
    *     to release this hold only
    * @param keys the subject's keys now held
    */
@@ -68,26 +68,59 @@ public final class Erasure extends Handle {
     return new LegalHold(str(r.get("legal_hold_id")), num(r.get("keys")));
   }
 
-  /** Releases every open legal hold of a data subject; see {@link #releaseLegalHold(String, Actor, String, String)}. */
-  public HoldRelease releaseLegalHold(String dataSubjectId, Actor actor, String orgId) {
-    return releaseLegalHold(dataSubjectId, actor, orgId, null);
+  /**
+   * Releases the hold {@code legalHoldId} (from {@link #setLegalHold}); to release every open hold of the subject,
+   * call {@link #releaseAllLegalHolds}. The keys stay held while another hold is open; otherwise a waiting erasure
+   * runs at the next processDue.
+   *
+   * @throws PqcaException {@code invalid_request} if {@code legalHoldId} is null or empty
+   */
+  public HoldRelease releaseLegalHold(String dataSubjectId, String legalHoldId, Actor actor, String orgId) {
+    requireText("releaseLegalHold", "legalHoldId", legalHoldId);
+    return releaseHolds(dataSubjectId, legalHoldId, actor, orgId);
   }
 
-  /**
-   * Releases the hold {@code legalHoldId}, or every open hold of the subject when it is null. The keys stay held while
-   * another hold is open; otherwise a waiting erasure runs at the next processDue.
-   */
-  public HoldRelease releaseLegalHold(String dataSubjectId, Actor actor, String orgId, String legalHoldId) {
+  /** Releases every open legal hold of the subject, including holds placed before the hold records existed. */
+  public HoldRelease releaseAllLegalHolds(String dataSubjectId, Actor actor, String orgId) {
+    return releaseHolds(dataSubjectId, null, actor, orgId);
+  }
+
+  private HoldRelease releaseHolds(String dataSubjectId, String legalHoldId, Actor actor, String orgId) {
     Map<String, Object> r = call("release_legal_hold", req("org_id", orgId, "data_subject_id", dataSubjectId,
         "legal_hold_id", legalHoldId, "actor", actor));
     return new HoldRelease(num(r.get("holds_released")), num(r.get("keys")));
   }
 
-  /** Requests erasure (keyLabel null: every label): erases what nothing keeps, defers the rest. */
-  public Map<String, Object> requestErasure(String dataSubjectId, String requestRef, String today, Actor actor,
-      String orgId, String keyLabel) {
+  /**
+   * Requests erasure of the subject's key {@code keyLabel}; to erase every label, call
+   * {@link #requestErasureAllLabels}. Erases what nothing keeps, defers the rest.
+   *
+   * @throws PqcaException {@code invalid_request} if {@code keyLabel} is null or empty
+   */
+  public Map<String, Object> requestErasure(String dataSubjectId, String keyLabel, String requestRef, String today,
+      Actor actor, String orgId) {
+    requireText("requestErasure", "keyLabel", keyLabel);
+    return erasureRequest(dataSubjectId, keyLabel, requestRef, today, actor, orgId);
+  }
+
+  /** Requests erasure of every key of the subject (every label), as {@link #requestErasure} does for one. */
+  public Map<String, Object> requestErasureAllLabels(String dataSubjectId, String requestRef, String today,
+      Actor actor, String orgId) {
+    return erasureRequest(dataSubjectId, null, requestRef, today, actor, orgId);
+  }
+
+  private Map<String, Object> erasureRequest(String dataSubjectId, String keyLabel, String requestRef, String today,
+      Actor actor, String orgId) {
     return call("request_erasure", req("org_id", orgId, "data_subject_id", dataSubjectId, "key_label", keyLabel,
         "request_ref", requestRef, "today", today, "actor", actor));
+  }
+
+  /** A value that narrows a call to one hold or one label: a null one must not mean every hold or label. */
+  private static void requireText(String method, String name, String value) {
+    if (value == null || value.isEmpty()) {
+      throw new PqcaException("invalid_request",
+          method + " needs " + name + " as a non-empty string; the method for all of them has its own name");
+    }
   }
 
   /** The daily job: erases deferred labels that nothing keeps any more (at most {@code limit}
