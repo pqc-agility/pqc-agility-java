@@ -64,12 +64,13 @@ public class ErasureExample {
           "ABCDE1234F".getBytes(UTF_8), customer, org, null);
 
       // ---- A legal hold keeps everything; released, erasure can go ahead
-      long held = erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), org);
+      Erasure.LegalHold hold = erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), org);
       Map<String, Object> decision = erasure.requestErasure(customer, "DSR-2026-000", "2026-12-22",
           actor("DSR-2026-000"), org, null);
-      System.out.println("legal hold on " + held + " keys: erased now " + Json.write(decision.get("erased")));
+      System.out.println("legal hold " + hold.legalHoldId() + " on " + hold.keys() + " keys: erased now "
+          + Json.write(decision.get("erased")));
       erasure.cancelRequest((String) decision.get("request_id"), "superseded", actor("DSR-2026-000"));
-      erasure.releaseLegalHold(customer, actor("LH-12"), org);
+      erasure.releaseLegalHold(customer, actor("LH-12"), org, hold.legalHoldId());
 
       // ---- The erasure service: retention first, then the customer's request
       Actor operator = actor("DSR-2026-001");
