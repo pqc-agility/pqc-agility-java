@@ -45,7 +45,6 @@ public final class Engine extends Handle {
     return openField(table, column, recordPk, value, null);
   }
 
-  /** Blind indexes to search a column for value, one per usable key version. */
   // ---- Files (Blueprint Section 9.4): the engine resolves the keys by key label.
 
   /** Seals src under the current version of keyLabel and writes the sealed object to dst.
@@ -86,6 +85,7 @@ public final class Engine extends Handle {
     return FileSteps.range(this, req("key_label", keyLabel), src, offset, length, dst, expectedFileId);
   }
 
+  /** Blind indexes to search a column for value, one per usable key version. */
   public List<String> blindIndexQuery(String table, String column, String value, String orgId) {
     Object r = call("blind_index_query", req("table", table, "column", column, "value", value, "org_id", orgId))
         .get("blind_indexes");
