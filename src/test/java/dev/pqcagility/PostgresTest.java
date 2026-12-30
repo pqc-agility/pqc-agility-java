@@ -333,6 +333,10 @@ class PostgresTest {
       assertEquals(0, chain.unchainedBeforeUpgrade());
       assertTrue(chain.lastRowHash().matches("[0-9a-f]{64}"), chain.toString());
       assertNotNull(chain.lastErasureEventId());
+      // A report kept from an earlier verification is checked against the chain.
+      assertEquals(chain, erasure.verifyEventChain(chain));
+      assertThrows(PqcaException.class, () -> erasure.verifyEventChain(new Erasure.EventChainReport(
+          chain.events() + 1, 0, chain.lastRowHash(), null)));
       // Replay checks the chain first; the counts cover the whole database.
       Erasure.ReplayReport replay = erasure.replayErasureEvents(since, actor());
       assertTrue(replay.keysDeleted() >= 0 && replay.holdChanges() >= 0, replay.toString());

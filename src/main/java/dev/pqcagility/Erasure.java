@@ -131,13 +131,28 @@ public final class Erasure extends Handle {
 
   /**
    * Verifies the erasure event hash chain; throws if an event was changed outside the library or inserted between
-   * two others, if an event or the chain head is missing, or if the events written before the chain began changed.
-   * Keep {@code lastRowHash} and {@code events} outside the database: at the next verification the saved hash must
-   * still be in the chain as the hash of event number {@code events}; if not, or if {@code events} fell, events
-   * were removed and the head was set back.
+   * two others, if an event or the chain head is missing, if the events written before the chain began changed, or
+   * if a legal hold record has no event for its placement or release. Keep the result outside the database and pass
+   * it to {@link #verifyEventChain(EventChainReport)} next time.
    */
   public EventChainReport verifyEventChain() {
-    Map<String, Object> r = call("verify_event_chain", req());
+    return report(call("verify_event_chain", req()));
+  }
+
+  /**
+   * {@link #verifyEventChain()}, and also checks the chain against a report saved from an earlier verification and
+   * kept outside the database: its {@code lastRowHash} must still be the hash of event number {@code events}, so
+   * events removed with the chain head set back to match throw too (only those two components are read).
+   */
+  public EventChainReport verifyEventChain(EventChainReport previous) {
+    if (previous == null) {
+      return verifyEventChain();
+    }
+    return report(call("verify_event_chain", req("previous_events", previous.events(),
+        "previous_last_row_hash", previous.lastRowHash())));
+  }
+
+  private EventChainReport report(Map<String, Object> r) {
     return new EventChainReport(num(r.get("events")), num(r.get("unchained_before_upgrade")),
         (String) r.get("last_row_hash"), (String) r.get("last_erasure_event_id"));
   }
