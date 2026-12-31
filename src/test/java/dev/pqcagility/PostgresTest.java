@@ -122,8 +122,17 @@ class PostgresTest {
       assertEquals("data_subject_erasure_events", cp.get("chain_name"));
       assertEquals(String.valueOf(report.events()), cp.get("event_count"));
       assertTrue(erasure.erasureCheckpoints().stream().anyMatch(c -> Json.write(c).equals(Json.write(cp))));
-      assertEquals(new Erasure.CheckedEventChain(report, 2),
-          erasure.verifyEventChainWithCheckpoints(List.of(cp), true, report));
+      // Stored checkpoints too: those of other runs in a shared database are under keys not trusted here, and are
+      // refused.
+      List<Object> stored = erasure.erasureCheckpoints();
+      if (stored.stream().allMatch(c -> key.get("signer_key_id").equals(((Map<?, ?>) c).get("signer_key_id")))) {
+        assertEquals(new Erasure.CheckedEventChain(report, 1 + stored.size()),
+            erasure.verifyEventChainWithCheckpoints(List.of(cp), true, report));
+      } else {
+        assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), true));
+      }
+      assertEquals(new Erasure.CheckedEventChain(report, 1),
+          erasure.verifyEventChainWithCheckpoints(List.of(cp), false, report));
       Map<String, Object> past = new LinkedHashMap<>(cp);
       past.put("event_count", String.valueOf(report.events() + 1));
       assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(past), false));
