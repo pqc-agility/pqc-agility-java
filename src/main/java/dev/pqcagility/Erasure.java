@@ -160,7 +160,15 @@ public final class Erasure extends Handle {
     call("cancel_request", req("request_id", requestId, "reason", reason, "actor", actor));
   }
 
-  /** Lifts the tombstone of an erased label, so new values may be written under it again. */
+  /**
+   * Lifts the tombstone of an erased label, so new values may be written under it again; returns the
+   * number of tombstones lifted.
+   *
+   * <p>Erasure is one-way: give a person who comes back a new data subject id, so their old history
+   * stays apart. Keep this for undoing a mistaken erasure, after clearing the person's values from
+   * before it: those never open again ({@code key_not_found} before reinstatement,
+   * {@code signature_invalid} after it, as they are checked against the new key).
+   */
   public long reinstate(String dataSubjectId, String keyLabel, Actor actor, String orgId) {
     return num(call("reinstate", req("org_id", orgId, "data_subject_id", dataSubjectId, "key_label", keyLabel,
         "actor", actor)).get("reinstated"));
