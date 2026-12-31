@@ -109,7 +109,9 @@ public final class Erasure extends Handle {
 
   /**
    * Requests erasure of the subject's key {@code keyLabel}; to erase every label, call
-   * {@link #requestErasureAllLabels}. Erases what nothing keeps, defers the rest.
+   * {@link #requestErasureAllLabels}. Erases what nothing keeps, defers the rest. {@code today} is today's date
+   * ({@link #today()}): a later day is refused ({@code invalid_request}), exactly with {@code erasure.time_zone} and
+   * with one day of tolerance without it (today is then the UTC date).
    *
    * @throws PqcaException {@code invalid_request} if {@code keyLabel} is null or empty
    */
@@ -120,7 +122,7 @@ public final class Erasure extends Handle {
 
   /**
    * {@link #requestErasure(String, String, String, String, Actor, String)}; {@code allowFutureDay} true accepts a
-   * {@code today} after the clock's date, which is otherwise refused ({@code invalid_request}) as it would erase data
+   * {@code today} after today's date, which is otherwise refused ({@code invalid_request}) as it would erase data
    * before its retention ends: only for tests that move time forward.
    */
   public Map<String, Object> requestErasure(String dataSubjectId, String keyLabel, String requestRef, String today,
@@ -157,24 +159,52 @@ public final class Erasure extends Handle {
     }
   }
 
-  /** The daily job: erases deferred labels that nothing keeps any more (at most {@code limit}
-   * requests). Returns one map per erased label, with {@code request_id}, {@code org_id},
+  /** Erases deferred labels that nothing keeps any more on {@code today} (at most {@code limit}
+   * requests): for catching up a missed day; a daily job calls {@link #processDueToday(Actor, int)}. {@code today}
+   * after today's date ({@link #today()}) is refused ({@code invalid_request}). Returns one map per erased label, with {@code request_id}, {@code org_id},
    * {@code data_subject_id} and {@code key_label}, so the application can clear the blind indexes
    * and other values it keeps for that label. */
-  @SuppressWarnings("unchecked")
   public List<Map<String, Object>> processDue(String today, Actor actor, int limit) {
     return processDue(today, actor, limit, false);
   }
 
   /**
-   * {@link #processDue(String, Actor, int)}; {@code allowFutureDay} true accepts a {@code today} after the clock's
+   * {@link #processDue(String, Actor, int)}; {@code allowFutureDay} true accepts a {@code today} after today's
    * date, which is otherwise refused ({@code invalid_request}) as it would erase data before its retention ends: only
    * for tests that move time forward.
    */
-  @SuppressWarnings("unchecked")
   public List<Map<String, Object>> processDue(String today, Actor actor, int limit, boolean allowFutureDay) {
     Map<String, Object> request = req("today", today, "limit", limit, "actor", actor);
     if (allowFutureDay) request.put("allow_future_day", true);
+    return erasedLabels(request);
+  }
+
+  /**
+   * The daily job: {@link #processDue(String, Actor, int)} for today's date in the configured erasure time zone
+   * ({@code erasure.time_zone}, UTC without one), so the job never passes a date.
+   */
+  public List<Map<String, Object>> processDueToday(Actor actor, int limit) {
+    return erasedLabels(req("limit", limit, "actor", actor));
+  }
+
+  /**
+   * Today's date ({@code YYYY-MM-DD}) in the configured erasure time zone ({@code erasure.time_zone}, an IANA name
+   * such as {@code Asia/Kolkata}; UTC without one): the date for {@code requestErasure} and retention rules.
+   */
+  public String today() {
+    Object today = call("today", req()).get("today");
+    if (!(today instanceof String s)) throw new PqcaException("internal", "the library answered without the expected date");
+    return s;
+  }
+
+  /** The configured erasure time zone ({@code erasure.time_zone}), or {@code null} when none is configured. */
+  public String timeZone() {
+    Object zone = call("today", req()).get("time_zone");
+    return zone instanceof String s ? s : null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private List<Map<String, Object>> erasedLabels(Map<String, Object> request) {
     Object erased = call("process_due", request).get("erased");
     if (!(erased instanceof List<?> list)) throw new PqcaException("internal", "the library answered without the expected list");
     List<Map<String, Object>> out = new ArrayList<>(list.size());

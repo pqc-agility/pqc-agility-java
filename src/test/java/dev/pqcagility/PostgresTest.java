@@ -445,6 +445,27 @@ class PostgresTest {
       reason("invalid_request",
           () -> erasure.requestErasureAllLabels(subject, "JAVA-DSR-3", "2032-01-01", actor(), org));
       assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
+
+      // Today in the erasure time zone (none configured: the UTC date), and the job without a date. A named zone
+      // (UTC+14 here) moves today and makes the refusal exact; an abbreviation is refused when the service starts.
+      java.time.LocalDate utc = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+      assertTrue(List.of(utc.toString(), utc.minusDays(1).toString()).contains(erasure.today()));
+      assertEquals(null, erasure.timeZone());
+      assertNotNull(erasure.processDueToday(actor(), 1));
+      Map<String, Object> zonedConfig = new LinkedHashMap<>(config(ERA));
+      zonedConfig.put("erasure", Map.of("time_zone", "Pacific/Kiritimati"));
+      try (Erasure zoned = new Erasure(zonedConfig)) {
+        assertEquals("Pacific/Kiritimati", zoned.timeZone());
+        java.time.LocalDate local = java.time.LocalDate.parse(zoned.today());
+        assertTrue(Math.abs(java.time.temporal.ChronoUnit.DAYS.between(utc, local)) <= 1, local::toString);
+        reason("invalid_request", () -> zoned.processDue(local.plusDays(1).toString(), actor(), 1));
+      }
+      for (String zone : List.of("IST", "+05:30", "asia/kolkata")) {
+        Map<String, Object> bad = new LinkedHashMap<>(config(ERA));
+        bad.put("erasure", Map.of("time_zone", zone));
+        PqcaException e = reason("invalid_config", () -> new Erasure(bad).close());
+        assertTrue(e.getMessage().contains("erasure.time_zone"), e.getMessage());
+      }
       assertEquals(List.of(), job(erasure, "2031-12-30", subject));
       assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
       assertEquals(List.of(Map.of("request_id", every.get("request_id"), "org_id", org, "data_subject_id", subject,
