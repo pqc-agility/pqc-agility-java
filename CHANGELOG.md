@@ -8,6 +8,9 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ## [Unreleased]
 
+0.1.0-beta.14 was not published on Maven Central: the next release includes its changes, listed under
+0.1.0-beta.14 below, together with these.
+
 ### Added
 
 - Signed checkpoints of the erasure event chain: `Erasure.writeErasureCheckpoint()`, `Erasure.erasureCheckpoints()` and
@@ -18,7 +21,7 @@ says what to check when you update. Changes in the Rust core itself are in its
   erasure example writes and checks a checkpoint. Needs the schema upgrade
   `2027-01-erasure-checkpoints.sql`.
 
-## [0.1.0-beta.14] - 2026-12-31
+## [0.1.0-beta.14] - not published (included in the next release)
 
 Users of 0.1.0-beta.13 and earlier should upgrade. This release fixes legal hold weaknesses: with
 two holds on one data subject, releasing one lifted both, so a scheduled erasure could run under
