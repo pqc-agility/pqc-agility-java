@@ -389,4 +389,77 @@ class PostgresTest {
       reason("key_not_found", () -> engine.openSubjectField("patients", "notes", row, v, subject, null));
     }
   }
+
+  /**
+   * Erasure end to end: one label now; every label, with one kept by a retention rule until the
+   * daily job erases it; erased values no longer open, kept ones do; a reinstated label takes new values.
+   */
+  @Test
+  void erasureOfSubjectFields() {
+    String org = uuid7();
+    String service = "java-e-" + uuid7().substring(24);
+    try (Provisioning admin = new Provisioning(config(POL))) {
+      admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), org);
+    }
+    try (Provisioning prov = new Provisioning(config(PROV))) {
+      for (String[] lc : new String[][] {{"java-contact-c", "email"}, {"java-kyc-c", "tax_id"}}) {
+        prov.addKeyVersion(lc[0], actor(), new Provisioning.KeyOptions(org, null, null, null, null, true));
+        prov.upsertFieldPolicy(actor(), map("service_name", service, "table_name", "people", "column_name", lc[1],
+            "classification", "sensitive", "key_label", lc[0], "data_subject_scope", true));
+      }
+    }
+    String subject = uuid7();
+    List<String> row = List.of(uuid7());
+    try (Engine engine = new Engine(engineConfig(service, null)); Erasure erasure = new Erasure(config(ERA))) {
+      Map<String, Object> email = engine.protectSubjectField("people", "email", row, "a@example.com".getBytes(UTF_8),
+          subject, org, null);
+      Map<String, Object> taxId = engine.protectSubjectField("people", "tax_id", row, "ABCDE1234F".getBytes(UTF_8),
+          subject, org, null);
+      erasure.setRetention(subject, "AML record keeping", actor(), org, "java-kyc-c", "2031-12-31", null, null);
+
+      Map<String, Object> one = erasure.requestErasure(subject, "java-contact-c", "JAVA-DSR-1", "2026-12-31", actor(), org);
+      assertEquals(List.of(List.of("java-contact-c"), List.of(), true),
+          List.of(one.get("erased"), one.get("deferred"), one.get("completed")));
+      reason("key_not_found", () -> engine.openSubjectField("people", "email", row, email, subject, null));
+      assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
+
+      Map<String, Object> every = erasure.requestErasureAllLabels(subject, "JAVA-DSR-2", "2026-12-31", actor(), org);
+      assertEquals(List.of(), every.get("erased"));
+      List<List<Object>> deferred = new ArrayList<>();
+      for (Object d : (List<?>) every.get("deferred")) {
+        Map<?, ?> m = (Map<?, ?>) d;
+        deferred.add(List.of(m.get("key_label"), m.get("until"), m.get("legal_hold")));
+      }
+      assertEquals(List.of(List.of("java-kyc-c", "2031-12-31", false)), deferred);
+      assertEquals(false, every.get("completed"));
+
+      // The daily job (it serves every request in the database): nothing of this subject while the
+      // rule runs; the tax ID once it has ended.
+      assertEquals(List.of(), job(erasure, "2031-12-30", subject));
+      assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
+      assertEquals(List.of(Map.of("request_id", every.get("request_id"), "org_id", org, "data_subject_id", subject,
+          "key_label", "java-kyc-c")), job(erasure, "2032-01-01", subject));
+      reason("key_not_found", () -> engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
+
+      // Reinstated (say the person signs up again): new values, under a new key.
+      assertEquals(1, erasure.reinstate(subject, "java-contact-c", actor(), org));
+      Map<String, Object> again = engine.protectSubjectField("people", "email", row, "b@example.com".getBytes(UTF_8),
+          subject, org, null);
+      assertArrayEquals("b@example.com".getBytes(UTF_8), engine.openSubjectField("people", "email", row, again, subject, null));
+      // A value from before the erasure stays refused. The value does not name its subject key, so it
+      // is checked against the new key and fails as signature_invalid.
+      reason("signature_invalid", () -> engine.openSubjectField("people", "email", row, email, subject, null));
+    }
+  }
+
+  /** Runs the daily job until it erases nothing more; returns what it erased of the subject. */
+  static List<Map<String, Object>> job(Erasure erasure, String today, String subject) {
+    List<Map<String, Object>> mine = new ArrayList<>();
+    for (int i = 0; i < 50; i++) {
+      List<Map<String, Object>> batch = erasure.processDue(today, actor(), 100);
+      if (batch.isEmpty()) return mine;
+      batch.stream().filter(e -> subject.equals(e.get("data_subject_id"))).forEach(mine::add);
+    }
+    throw new AssertionError("processDue kept erasing");
+  }
 }
