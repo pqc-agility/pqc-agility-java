@@ -121,14 +121,14 @@ public final class Erasure extends Handle {
   }
 
   /**
-   * {@link #requestErasure(String, String, String, String, Actor, String)}; {@code allowFutureDay} true accepts a
+   * {@link #requestErasure(String, String, String, String, Actor, String)}; {@code simulateFutureDate} true accepts a
    * {@code today} after today's date, which is otherwise refused ({@code invalid_request}) as it would erase data
    * before its retention ends: only for tests that move time forward.
    */
   public Map<String, Object> requestErasure(String dataSubjectId, String keyLabel, String requestRef, String today,
-      Actor actor, String orgId, boolean allowFutureDay) {
+      Actor actor, String orgId, boolean simulateFutureDate) {
     requireText("requestErasure", "keyLabel", keyLabel);
-    return erasureRequest(dataSubjectId, keyLabel, requestRef, today, actor, orgId, allowFutureDay);
+    return erasureRequest(dataSubjectId, keyLabel, requestRef, today, actor, orgId, simulateFutureDate);
   }
 
   /** Requests erasure of every key of the subject (every label), as {@link #requestErasure} does for one. */
@@ -137,17 +137,17 @@ public final class Erasure extends Handle {
     return requestErasureAllLabels(dataSubjectId, requestRef, today, actor, orgId, false);
   }
 
-  /** {@link #requestErasureAllLabels(String, String, String, Actor, String)}, with {@code allowFutureDay} for tests. */
+  /** {@link #requestErasureAllLabels(String, String, String, Actor, String)}, with {@code simulateFutureDate} for tests. */
   public Map<String, Object> requestErasureAllLabels(String dataSubjectId, String requestRef, String today,
-      Actor actor, String orgId, boolean allowFutureDay) {
-    return erasureRequest(dataSubjectId, null, requestRef, today, actor, orgId, allowFutureDay);
+      Actor actor, String orgId, boolean simulateFutureDate) {
+    return erasureRequest(dataSubjectId, null, requestRef, today, actor, orgId, simulateFutureDate);
   }
 
   private Map<String, Object> erasureRequest(String dataSubjectId, String keyLabel, String requestRef, String today,
-      Actor actor, String orgId, boolean allowFutureDay) {
+      Actor actor, String orgId, boolean simulateFutureDate) {
     Map<String, Object> request = req("org_id", orgId, "data_subject_id", dataSubjectId, "key_label", keyLabel,
         "request_ref", requestRef, "today", today, "actor", actor);
-    if (allowFutureDay) request.put("allow_future_day", true);
+    if (simulateFutureDate) request.put("simulate_future_date", true);
     return call("request_erasure", request);
   }
 
@@ -169,13 +169,13 @@ public final class Erasure extends Handle {
   }
 
   /**
-   * {@link #processDue(String, Actor, int)}; {@code allowFutureDay} true accepts a {@code today} after today's
+   * {@link #processDue(String, Actor, int)}; {@code simulateFutureDate} true accepts a {@code today} after today's
    * date, which is otherwise refused ({@code invalid_request}) as it would erase data before its retention ends: only
    * for tests that move time forward.
    */
-  public List<Map<String, Object>> processDue(String today, Actor actor, int limit, boolean allowFutureDay) {
+  public List<Map<String, Object>> processDue(String today, Actor actor, int limit, boolean simulateFutureDate) {
     Map<String, Object> request = req("today", today, "limit", limit, "actor", actor);
-    if (allowFutureDay) request.put("allow_future_day", true);
+    if (simulateFutureDate) request.put("simulate_future_date", true);
     return erasedLabels(request);
   }
 
