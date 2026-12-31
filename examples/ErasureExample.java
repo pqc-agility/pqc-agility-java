@@ -92,8 +92,11 @@ public class ErasureExample {
       // reports the labels it erased, so the application can clear their blind indexes. A shared
       // database may hold other pending requests, so this example processes only its own: the
       // same request again, dated the first day after the retention ends, returns the existing
-      // request and erases the rest.
-      Map<String, Object> done = erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, org);
+      // request and erases the rest. A real job passes today's date from the clock: a later day is
+      // refused, as it would erase data early. This example moves time forward to 2032, so it asks
+      // for that explicitly.
+      Map<String, Object> done = erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, org,
+          true);
       System.out.println("erased on 2032-01-01: " + Json.write(done.get("erased")));
       String taxNow = opens(engine, customer, "tax_id", taxId);
       System.out.println("tax ID: " + taxNow);

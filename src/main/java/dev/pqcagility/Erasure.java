@@ -115,20 +115,38 @@ public final class Erasure extends Handle {
    */
   public Map<String, Object> requestErasure(String dataSubjectId, String keyLabel, String requestRef, String today,
       Actor actor, String orgId) {
+    return requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId, false);
+  }
+
+  /**
+   * {@link #requestErasure(String, String, String, String, Actor, String)}; {@code allowFutureDay} true accepts a
+   * {@code today} after the clock's date, which is otherwise refused ({@code invalid_request}) as it would erase data
+   * before its retention ends: only for tests that move time forward.
+   */
+  public Map<String, Object> requestErasure(String dataSubjectId, String keyLabel, String requestRef, String today,
+      Actor actor, String orgId, boolean allowFutureDay) {
     requireText("requestErasure", "keyLabel", keyLabel);
-    return erasureRequest(dataSubjectId, keyLabel, requestRef, today, actor, orgId);
+    return erasureRequest(dataSubjectId, keyLabel, requestRef, today, actor, orgId, allowFutureDay);
   }
 
   /** Requests erasure of every key of the subject (every label), as {@link #requestErasure} does for one. */
   public Map<String, Object> requestErasureAllLabels(String dataSubjectId, String requestRef, String today,
       Actor actor, String orgId) {
-    return erasureRequest(dataSubjectId, null, requestRef, today, actor, orgId);
+    return requestErasureAllLabels(dataSubjectId, requestRef, today, actor, orgId, false);
+  }
+
+  /** {@link #requestErasureAllLabels(String, String, String, Actor, String)}, with {@code allowFutureDay} for tests. */
+  public Map<String, Object> requestErasureAllLabels(String dataSubjectId, String requestRef, String today,
+      Actor actor, String orgId, boolean allowFutureDay) {
+    return erasureRequest(dataSubjectId, null, requestRef, today, actor, orgId, allowFutureDay);
   }
 
   private Map<String, Object> erasureRequest(String dataSubjectId, String keyLabel, String requestRef, String today,
-      Actor actor, String orgId) {
-    return call("request_erasure", req("org_id", orgId, "data_subject_id", dataSubjectId, "key_label", keyLabel,
-        "request_ref", requestRef, "today", today, "actor", actor));
+      Actor actor, String orgId, boolean allowFutureDay) {
+    Map<String, Object> request = req("org_id", orgId, "data_subject_id", dataSubjectId, "key_label", keyLabel,
+        "request_ref", requestRef, "today", today, "actor", actor);
+    if (allowFutureDay) request.put("allow_future_day", true);
+    return call("request_erasure", request);
   }
 
   /** A value that narrows a call to one hold or one label: a null one must not mean every hold or label. */
@@ -145,7 +163,19 @@ public final class Erasure extends Handle {
    * and other values it keeps for that label. */
   @SuppressWarnings("unchecked")
   public List<Map<String, Object>> processDue(String today, Actor actor, int limit) {
-    Object erased = call("process_due", req("today", today, "limit", limit, "actor", actor)).get("erased");
+    return processDue(today, actor, limit, false);
+  }
+
+  /**
+   * {@link #processDue(String, Actor, int)}; {@code allowFutureDay} true accepts a {@code today} after the clock's
+   * date, which is otherwise refused ({@code invalid_request}) as it would erase data before its retention ends: only
+   * for tests that move time forward.
+   */
+  @SuppressWarnings("unchecked")
+  public List<Map<String, Object>> processDue(String today, Actor actor, int limit, boolean allowFutureDay) {
+    Map<String, Object> request = req("today", today, "limit", limit, "actor", actor);
+    if (allowFutureDay) request.put("allow_future_day", true);
+    Object erased = call("process_due", request).get("erased");
     if (!(erased instanceof List<?> list)) throw new PqcaException("internal", "the library answered without the expected list");
     List<Map<String, Object>> out = new ArrayList<>(list.size());
     for (Object o : list) {
@@ -252,7 +282,7 @@ public final class Erasure extends Handle {
   private CheckedEventChain checked(List<?> checkpoints, Map<String, Object> request) {
     if (checkpoints == null) {
       throw new PqcaException("invalid_request",
-          "verifyEventChainWithCheckpoints needs a list of checkpoints (it may be empty)");
+          "verifyEventChainWithCheckpoints needs a list of checkpoints (empty only with includeStored; the chain alone is verifyEventChain)");
     }
     Map<String, Object> r = call("verify_event_chain", request);
     return new CheckedEventChain(report(r), num(r.get("checkpoints_checked")));

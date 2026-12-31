@@ -126,7 +126,8 @@ class PostgresTest {
       // refused.
       List<Object> stored = erasure.erasureCheckpoints();
       if (stored.stream().allMatch(c -> key.get("signer_key_id").equals(((Map<?, ?>) c).get("signer_key_id")))) {
-        assertEquals(new Erasure.CheckedEventChain(report, 1 + stored.size()),
+        // The kept copy and its stored row are one checkpoint.
+        assertEquals(new Erasure.CheckedEventChain(report, stored.size()),
             erasure.verifyEventChainWithCheckpoints(List.of(cp), true, report));
       } else {
         assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), true));
@@ -138,6 +139,8 @@ class PostgresTest {
       assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(past), false));
       reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(null, false));
       reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), false, null));
+      // No checkpoint to check is refused, never passed as checked.
+      reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(List.of(), false));
     }
 
     Engine engine = new Engine(engineConfig(service, List.of("AES-256-CTR", "ML-DSA-65", "HMAC-SHA512")));
@@ -341,9 +344,10 @@ class PostgresTest {
       Map<String, Object> d = erasure.requestErasure(subject, "java-erase", "REQ-JAVA-1", "2026-12-28", actor(), org);
       assertEquals(false, d.get("completed"));
       requestId = (String) d.get("request_id");
-      List<Map<String, Object>> none = erasure.processDue("2030-01-01", actor(), 100);
+      reason("invalid_request", () -> erasure.processDue("2030-01-01", actor(), 100)); // after the clock's date
+      List<Map<String, Object>> none = erasure.processDue("2030-01-01", actor(), 100, true);
       assertTrue(none.stream().noneMatch(e -> subject.equals(e.get("data_subject_id"))), "the last retained day is kept");
-      List<Map<String, Object>> erased = erasure.processDue("2030-01-02", actor(), 100);
+      List<Map<String, Object>> erased = erasure.processDue("2030-01-02", actor(), 100, true);
       List<Map<String, Object>> mine = erased.stream().filter(e -> subject.equals(e.get("data_subject_id"))).toList();
       assertEquals(1, mine.size());
       assertEquals(Map.of("request_id", requestId, "org_id", org, "data_subject_id", subject, "key_label", "java-erase"),
@@ -435,13 +439,19 @@ class PostgresTest {
 
       // The daily job (it serves every request in the database): nothing of this subject while the
       // rule runs; the tax ID once it has ended.
+      // A day after the clock's date is refused unless the caller moves time forward on purpose: it
+      // would erase the tax ID five years early.
+      reason("invalid_request", () -> erasure.processDue("2032-01-01", actor(), 100));
+      reason("invalid_request",
+          () -> erasure.requestErasureAllLabels(subject, "JAVA-DSR-3", "2032-01-01", actor(), org));
+      assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
       assertEquals(List.of(), job(erasure, "2031-12-30", subject));
       assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
       assertEquals(List.of(Map.of("request_id", every.get("request_id"), "org_id", org, "data_subject_id", subject,
           "key_label", "java-kyc-c")), job(erasure, "2032-01-01", subject));
       reason("key_not_found", () -> engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
 
-      // Reinstated (say the person signs up again): new values, under a new key.
+      // Reinstated (undoing a mistaken erasure): new values, under a new key.
       assertEquals(1, erasure.reinstate(subject, "java-contact-c", actor(), org));
       Map<String, Object> again = engine.protectSubjectField("people", "email", row, "b@example.com".getBytes(UTF_8),
           subject, org, null);
@@ -456,7 +466,7 @@ class PostgresTest {
   static List<Map<String, Object>> job(Erasure erasure, String today, String subject) {
     List<Map<String, Object>> mine = new ArrayList<>();
     for (int i = 0; i < 50; i++) {
-      List<Map<String, Object>> batch = erasure.processDue(today, actor(), 100);
+      List<Map<String, Object>> batch = erasure.processDue(today, actor(), 100, true);
       if (batch.isEmpty()) return mine;
       batch.stream().filter(e -> subject.equals(e.get("data_subject_id"))).forEach(mine::add);
     }
