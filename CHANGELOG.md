@@ -9,10 +9,13 @@ says what to check when you update. Changes in the Rust core itself are in its
 ## [Unreleased]
 
 ### Added
-- `Erasure.verifyEventChain(EventChainReport previous)`: pass the report of an earlier verification, kept outside the database, and
+- `Erasure.verifyEventChainWith(EventChainReport previous)`: pass the report of an earlier verification, kept outside the database, and
   verification also fails unless its last hash is still the hash of event number `events`
-  (events removed with the chain head set back). Verification also fails when a legal hold
-  record has no matching event for its placement or release, or was re-opened directly. Needs the schema upgrades of this release.
+  (events removed up to that position with the chain head set back). A missing report
+  (`null`) is refused with `invalid_request`, never read as "no earlier report";
+  `verifyEventChain` itself takes no report. Verification also fails when a legal hold record
+  has no matching event for its placement or release, or was re-opened directly. Needs the
+  schema upgrades of this release.
 - **Legal hold records.** Each legal hold is recorded with its own identifier; a data subject can
   have several, and its keys stay held until every one is released.
   `Erasure.releaseLegalHold(dataSubjectId, actor, orgId, legalHoldId)` releases one hold by its
@@ -43,6 +46,10 @@ says what to check when you update. Changes in the Rust core itself are in its
   `2026-12-erasure-chain.sql`.
 
 ### Changed
+- **Breaking:** `releaseRetention(dataSubjectId, keyLabel, basisRef, actor, orgId)` needs the label; a rule set without a label, which covers every label
+  of the subject, is released by `releaseSubjectRetention(dataSubjectId, basisRef, actor, orgId)`. A missing label (`null`, as a misspelt key or a failed
+  lookup gives) is refused with `invalid_request` instead of releasing the subject-wide rule,
+  which could make every label of the subject erasable.
 - **Breaking:** "all" has a method of its own. `releaseLegalHold(dataSubjectId, legalHoldId, actor, orgId)` needs the hold id, and
   `releaseAllLegalHolds(dataSubjectId, actor, orgId)` releases every open hold; `requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId)` needs the label, and `requestErasureAllLabels(dataSubjectId, requestRef, today, actor, orgId)` erases every label. A
   missing hold id or label (`null`, or an empty string, as a misspelt key or a failed lookup

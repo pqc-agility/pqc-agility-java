@@ -27,8 +27,24 @@ public final class Erasure extends Handle {
         "trigger_name", triggerName, "occurred_on", occurredOn, "actor", actor)).get("constraints"));
   }
 
-  /** Releases a retention rule; returns the number released. */
-  public long releaseRetention(String dataSubjectId, String basisRef, Actor actor, String orgId, String keyLabel) {
+  /**
+   * Releases the retention rule {@code basisRef} of the subject's label {@code keyLabel}; for a rule set without a
+   * label, which covers every label of the subject, call {@link #releaseSubjectRetention}. Returns the number
+   * released.
+   *
+   * @throws PqcaException {@code invalid_request} if {@code keyLabel} is null or empty
+   */
+  public long releaseRetention(String dataSubjectId, String keyLabel, String basisRef, Actor actor, String orgId) {
+    requireText("releaseRetention", "keyLabel", keyLabel);
+    return retentionRelease(dataSubjectId, keyLabel, basisRef, actor, orgId);
+  }
+
+  /** Releases the retention rule {@code basisRef} set without a label (it covers every label of the subject). */
+  public long releaseSubjectRetention(String dataSubjectId, String basisRef, Actor actor, String orgId) {
+    return retentionRelease(dataSubjectId, null, basisRef, actor, orgId);
+  }
+
+  private long retentionRelease(String dataSubjectId, String keyLabel, String basisRef, Actor actor, String orgId) {
     return num(call("release_retention", req("org_id", orgId, "data_subject_id", dataSubjectId,
         "key_label", keyLabel, "basis_ref", basisRef, "actor", actor)).get("released"));
   }
@@ -165,8 +181,8 @@ public final class Erasure extends Handle {
   /**
    * Verifies the erasure event hash chain; throws if an event was changed outside the library or inserted between
    * two others, if an event or the chain head is missing, if the events written before the chain began changed, or
-   * if a legal hold record has no event for its placement or release. Keep the result outside the database and pass
-   * it to {@link #verifyEventChain(EventChainReport)} next time.
+   * if a legal hold record has no matching event for its placement or release. Keep the result outside the database
+   * and pass it to {@link #verifyEventChainWith(EventChainReport)} next time.
    */
   public EventChainReport verifyEventChain() {
     return report(call("verify_event_chain", req()));
@@ -175,11 +191,16 @@ public final class Erasure extends Handle {
   /**
    * {@link #verifyEventChain()}, and also checks the chain against a report saved from an earlier verification and
    * kept outside the database: its {@code lastRowHash} must still be the hash of event number {@code events}, so
-   * events removed with the chain head set back to match throw too (only those two components are read).
+   * events removed up to that position with the chain head set back to match throw too (only those two components
+   * are read).
+   *
+   * @throws PqcaException {@code invalid_request} if {@code previous} is null: a missing report is never read as
+   *     "no earlier report"
    */
-  public EventChainReport verifyEventChain(EventChainReport previous) {
-    if (previous == null) {
-      return verifyEventChain();
+  public EventChainReport verifyEventChainWith(EventChainReport previous) {
+    if (previous == null || previous.lastRowHash() == null) {
+      throw new PqcaException("invalid_request",
+          "verifyEventChainWith needs the result of an earlier verification; without one, call verifyEventChain");
     }
     return report(call("verify_event_chain", req("previous_events", previous.events(),
         "previous_last_row_hash", previous.lastRowHash())));

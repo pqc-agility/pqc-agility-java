@@ -341,9 +341,11 @@ class PostgresTest {
       assertTrue(chain.lastRowHash().matches("[0-9a-f]{64}"), chain.toString());
       assertNotNull(chain.lastErasureEventId());
       // A report kept from an earlier verification is checked against the chain.
-      assertEquals(chain, erasure.verifyEventChain(chain));
-      assertThrows(PqcaException.class, () -> erasure.verifyEventChain(new Erasure.EventChainReport(
+      assertEquals(chain, erasure.verifyEventChainWith(chain));
+      assertThrows(PqcaException.class, () -> erasure.verifyEventChainWith(new Erasure.EventChainReport(
           chain.events() + 1, 0, chain.lastRowHash(), null)));
+      // A missing earlier report is refused, never read as "no earlier report".
+      reason("invalid_request", () -> erasure.verifyEventChainWith(null));
       // Replay checks the chain first; the counts cover the whole database.
       Erasure.ReplayReport replay = erasure.replayErasureEvents(since, actor());
       assertTrue(replay.keysDeleted() >= 0 && replay.holdChanges() >= 0, replay.toString());
@@ -351,6 +353,11 @@ class PostgresTest {
       for (long bad : new long[] {since / 1000, since + 3_600_000}) {
         reason("invalid_request", () -> erasure.replayErasureEvents(bad, actor()));
       }
+      // A retention rule of one label needs the label; the subject-wide rule has its own method.
+      erasure.setRetention(subject, "java-subject", actor(), org, null, "2030-01-01", null, null);
+      reason("invalid_request", () -> erasure.releaseRetention(subject, null, "java-subject", actor(), org));
+      assertEquals(0, erasure.releaseRetention(subject, "java-none", "java-subject", actor(), org));
+      assertEquals(1, erasure.releaseSubjectRetention(subject, "java-subject", actor(), org));
     }
     try (Engine engine = new Engine(engineConfig(service, null))) {
       reason("key_not_found", () -> engine.openSubjectField("patients", "notes", row, v, subject, null));
