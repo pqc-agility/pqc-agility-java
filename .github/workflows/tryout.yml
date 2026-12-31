@@ -1,0 +1,67 @@
+name: tryout
+
+# A newcomer's first program on Windows and macOS, installed from the published package as the
+# website's Install section says. By hand, once per release (not on every push: CI stays lean).
+# Run it from the release tag, so the example is the released one:
+#   gh workflow run tryout -R pqc-agility/pqc-agility-java --ref v0.1.0-beta.15 -f version=0.1.0-beta.15
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The released version, such as 0.1.0-beta.15"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tryout:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, native: win32-x64 }
+          - { os: macos-latest, native: darwin-arm64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      NATIVE: ${{ matrix.native }}
+    steps:
+      - name: The version
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version: $VERSION"; exit 1; }'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
+      - name: A Gradle project as on the Try it page, then the first example (Sign.java)
+        run: |
+          mkdir -p app/src/main/java app/gradle
+          cp examples/Sign.java app/src/main/java/
+          cp gradlew gradlew.bat app/ && cp -r gradle/wrapper app/gradle/   # Gradle, pinned with its SHA-256
+          cd app
+          echo 'rootProject.name = "tryout"' > settings.gradle.kts
+          cat > build.gradle.kts <<G
+          plugins { application }
+          repositories { mavenCentral() }
+          dependencies {
+            implementation("dev.pqcagility:pqc-agility:$VERSION")
+            runtimeOnly("dev.pqcagility:pqc-agility-native-$NATIVE:$VERSION")
+          }
+          application {
+            mainClass.set("Sign")
+            applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+          }
+          G
+          out=$(./gradlew -q --no-daemon run | tr -d '\r')
+          printf '%s\n' "$out"
+          [ "$out" = "$(printf 'true\nfalse')" ] || { echo "Sign.java printed something else"; exit 1; }
