@@ -206,6 +206,65 @@ public final class Erasure extends Handle {
         "previous_last_row_hash", previous.lastRowHash())));
   }
 
+  /**
+   * Result of {@link #verifyEventChainWithCheckpoints(List, boolean)}.
+   *
+   * @param report the {@link #verifyEventChain()} result
+   * @param checkpointsChecked the checkpoints checked: those given, plus the stored ones if asked for
+   */
+  public record CheckedEventChain(EventChainReport report, long checkpointsChecked) {}
+
+  /**
+   * {@link #verifyEventChain()}, and also checks the chain against signed checkpoints under the
+   * {@code audit_checkpoints.trusted_keys} of the configuration: pass the copies kept outside the database (the maps
+   * {@link #writeErasureCheckpoint()} returned); {@code includeStored} also checks the rows in
+   * {@code data_subject_erasure_checkpoints}. A rebuilt chain, removed events, an unknown key, a checkpoint of the
+   * audit chain, or one past the end of the chain throw.
+   */
+  public CheckedEventChain verifyEventChainWithCheckpoints(List<?> checkpoints, boolean includeStored) {
+    return checked(checkpoints, req("checkpoints", checkpoints, "include_stored", includeStored));
+  }
+
+  /**
+   * {@link #verifyEventChainWithCheckpoints(List, boolean)} that also checks a report saved from an earlier
+   * verification, as {@link #verifyEventChainWith(EventChainReport)} does.
+   *
+   * @throws PqcaException {@code invalid_request} if {@code previous} is null
+   */
+  public CheckedEventChain verifyEventChainWithCheckpoints(List<?> checkpoints, boolean includeStored,
+      EventChainReport previous) {
+    if (previous == null || previous.lastRowHash() == null) {
+      throw new PqcaException("invalid_request",
+          "previous is the result of an earlier verification; without one, leave it out");
+    }
+    return checked(checkpoints, req("checkpoints", checkpoints, "include_stored", includeStored,
+        "previous_events", previous.events(), "previous_last_row_hash", previous.lastRowHash()));
+  }
+
+  private CheckedEventChain checked(List<?> checkpoints, Map<String, Object> request) {
+    if (checkpoints == null) {
+      throw new PqcaException("invalid_request",
+          "verifyEventChainWithCheckpoints needs a list of checkpoints (it may be empty)");
+    }
+    Map<String, Object> r = call("verify_event_chain", request);
+    return new CheckedEventChain(report(r), num(r.get("checkpoints_checked")));
+  }
+
+  /**
+   * Writes a signed checkpoint of the erasure event chain with {@code audit_checkpoints.signer} (one signer serves
+   * both chains; erasure operator credential). Keep the returned record outside the database too: a write-once
+   * bucket, a ticket, or a log service.
+   */
+  public Map<String, Object> writeErasureCheckpoint() {
+    return call("write_erasure_checkpoint", req());
+  }
+
+  /** The checkpoints stored in {@code data_subject_erasure_checkpoints}, oldest first. */
+  public List<Object> erasureCheckpoints() {
+    Object c = call("erasure_checkpoints", req()).get("checkpoints");
+    return c instanceof List<?> l ? new ArrayList<>(l) : new ArrayList<>();
+  }
+
   private EventChainReport report(Map<String, Object> r) {
     return new EventChainReport(num(r.get("events")), num(r.get("unchained_before_upgrade")),
         (String) r.get("last_row_hash"), (String) r.get("last_erasure_event_id"));

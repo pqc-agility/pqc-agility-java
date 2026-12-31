@@ -113,6 +113,23 @@ class PostgresTest {
     try (Provisioning prov = new Provisioning(provSigned)) {
       assertThrows(PqcaException.class, prov::writeCheckpoint);
     }
+    // The same signer serves the erasure event chain, under the erasure operator's role.
+    Map<String, Object> eraSigned = config(ERA);
+    eraSigned.put("audit_checkpoints", signed);
+    try (Erasure erasure = new Erasure(eraSigned)) {
+      Erasure.EventChainReport report = erasure.verifyEventChain();
+      Map<String, Object> cp = erasure.writeErasureCheckpoint();
+      assertEquals("data_subject_erasure_events", cp.get("chain_name"));
+      assertEquals(String.valueOf(report.events()), cp.get("event_count"));
+      assertTrue(erasure.erasureCheckpoints().stream().anyMatch(c -> Json.write(c).equals(Json.write(cp))));
+      assertEquals(new Erasure.CheckedEventChain(report, 2),
+          erasure.verifyEventChainWithCheckpoints(List.of(cp), true, report));
+      Map<String, Object> past = new LinkedHashMap<>(cp);
+      past.put("event_count", String.valueOf(report.events() + 1));
+      assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(past), false));
+      reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(null, false));
+      reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), false, null));
+    }
 
     Engine engine = new Engine(engineConfig(service, List.of("AES-256-CTR", "ML-DSA-65", "HMAC-SHA512")));
     String row = uuid7();

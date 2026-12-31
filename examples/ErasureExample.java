@@ -99,6 +99,32 @@ public class ErasureExample {
       System.out.println("tax ID: " + taxNow);
       if (!taxNow.startsWith("refused")) throw new IllegalStateException("an erased value opened");
     }
+
+    // ---- Evidence: a signed checkpoint of the erasure event chain
+    // Every erasure and hold is an event in a hash chain. A checkpoint signs the chain's position with a key the
+    // database cannot use, so someone with database access cannot rebuild or shorten the chain unnoticed. In
+    // production the signer is a KMS key (audit_checkpoints.signer) and the trusted public keys come from
+    // configuration; this example generates a key file for itself.
+    Map<String, Object> key;
+    try (Provisioning provisioning = new Provisioning(withDatabase(config, "PQCA_PROV"))) {
+      key = provisioning.generateCheckpointKey();
+    }
+    Path keyFile = Files.createTempFile("pqca-checkpoint-key", ".json");
+    try {
+      Files.writeString(keyFile, (String) key.get("key_file"));
+      Map<String, Object> signed = withDatabase(config, "PQCA_ERASE");
+      signed.put("audit_checkpoints", Map.of(
+          "signer", Map.of("kind", "key_file", "path", keyFile.toString()),
+          "trusted_keys", Map.of((String) key.get("signer_key_id"), key.get("public_key_b64"))));
+      try (Erasure evidence = new Erasure(signed)) {
+        Map<String, Object> checkpoint = evidence.writeErasureCheckpoint(); // keep a copy outside the database
+        Erasure.CheckedEventChain checked = evidence.verifyEventChainWithCheckpoints(List.of(checkpoint), false);
+        System.out.println("erasure event chain intact: " + checked.report().events() + " events, "
+            + checked.checkpointsChecked() + " checkpoint checked");
+      }
+    } finally {
+      Files.deleteIfExists(keyFile);
+    }
   }
 
   /** The value as text, or why it was refused. */
