@@ -67,7 +67,8 @@ public final class Erasure extends Handle {
   public record HoldRelease(long holdsReleased, long keys) {}
 
   /**
-   * Result of {@link #replayErasureEvents(long, Actor)}.
+   * Result of {@link #replayErasureEvents(long, Actor)} and
+   * {@link #replayErasureEvents(long, Actor, List, Boolean, CheckpointRule)}.
    *
    * @param keysDeleted subject keys deleted again
    * @param holdChanges subject keys whose legal hold was set or released again from the hold records
@@ -278,19 +279,46 @@ public final class Erasure extends Handle {
    * Result of {@link #verifyEventChainWithCheckpoints(List, boolean)}.
    *
    * @param report the {@link #verifyEventChain()} result
-   * @param checkpointsChecked the checkpoints checked: those given, plus the stored ones if asked for
+   * @param checkpointsChecked the distinct checkpoints checked: those given, plus the stored ones if asked for
+   * @param checkpointCoveredEvents the events covered by the newest checkpoint checked
+   * @param checkpointsSkipped ids of checkpoints signed by a disabled key: not checked
+   * @param storedNotInCopies ids of stored checkpoints missing from the copies given (reported only when copies were
+   *     given without {@code includeStored}; empty otherwise)
    */
-  public record CheckedEventChain(EventChainReport report, long checkpointsChecked) {}
+  public record CheckedEventChain(EventChainReport report, long checkpointsChecked, long checkpointCoveredEvents,
+      List<String> checkpointsSkipped, List<String> storedNotInCopies) {
+    /** The result without coverage details (as before 0.2.0). */
+    public CheckedEventChain(EventChainReport report, long checkpointsChecked) {
+      this(report, checkpointsChecked, 0, List.of(), List.of());
+    }
+
+    /** Lists are copied and never null. */
+    public CheckedEventChain {
+      checkpointsSkipped = checkpointsSkipped == null ? List.of() : List.copyOf(checkpointsSkipped);
+      storedNotInCopies = storedNotInCopies == null ? List.of() : List.copyOf(storedNotInCopies);
+    }
+  }
 
   /**
-   * {@link #verifyEventChain()}, and also checks the chain against signed checkpoints under the
-   * {@code audit_checkpoints.trusted_keys} of the configuration: pass the copies kept outside the database (the maps
+   * {@link #verifyEventChain()}, and also checks the chain against signed checkpoints under
+   * {@code erasure_checkpoints.trusted_keys} ({@code audit_checkpoints.trusted_keys} without that section): pass the copies kept outside the database (the maps
    * {@link #writeErasureCheckpoint()} returned); {@code includeStored} also checks the rows in
    * {@code data_subject_erasure_checkpoints}. A rebuilt chain, removed events, an unknown key, a checkpoint of the
    * audit chain, or one past the end of the chain throw.
    */
   public CheckedEventChain verifyEventChainWithCheckpoints(List<?> checkpoints, boolean includeStored) {
-    return checked(checkpoints, req("checkpoints", checkpoints, "include_stored", includeStored));
+    return verifyEventChainWithCheckpoints(checkpoints, includeStored, (CheckpointRule) null);
+  }
+
+  /**
+   * {@link #verifyEventChainWithCheckpoints(List, boolean)} that throws {@code store_data_invalid} unless the
+   * checkpoints checked meet {@code rule}.
+   */
+  public CheckedEventChain verifyEventChainWithCheckpoints(List<?> checkpoints, boolean includeStored,
+      CheckpointRule rule) {
+    Map<String, Object> request = req("checkpoints", checkpoints, "include_stored", includeStored);
+    CheckpointRule.addTo(request, rule);
+    return checked(checkpoints, request);
   }
 
   /**
@@ -301,12 +329,25 @@ public final class Erasure extends Handle {
    */
   public CheckedEventChain verifyEventChainWithCheckpoints(List<?> checkpoints, boolean includeStored,
       EventChainReport previous) {
+    return verifyEventChainWithCheckpoints(checkpoints, includeStored, previous, null);
+  }
+
+  /**
+   * {@link #verifyEventChainWithCheckpoints(List, boolean, EventChainReport)} that throws {@code store_data_invalid}
+   * unless the checkpoints checked meet {@code rule}.
+   *
+   * @throws PqcaException {@code invalid_request} if {@code previous} is null
+   */
+  public CheckedEventChain verifyEventChainWithCheckpoints(List<?> checkpoints, boolean includeStored,
+      EventChainReport previous, CheckpointRule rule) {
     if (previous == null || previous.lastRowHash() == null) {
       throw new PqcaException("invalid_request",
           "previous is the result of an earlier verification; without one, leave it out");
     }
-    return checked(checkpoints, req("checkpoints", checkpoints, "include_stored", includeStored,
-        "previous_events", previous.events(), "previous_last_row_hash", previous.lastRowHash()));
+    Map<String, Object> request = req("checkpoints", checkpoints, "include_stored", includeStored,
+        "previous_events", previous.events(), "previous_last_row_hash", previous.lastRowHash());
+    CheckpointRule.addTo(request, rule);
+    return checked(checkpoints, request);
   }
 
   private CheckedEventChain checked(List<?> checkpoints, Map<String, Object> request) {
@@ -315,12 +356,21 @@ public final class Erasure extends Handle {
           "verifyEventChainWithCheckpoints needs a list of checkpoints (empty only with includeStored; the chain alone is verifyEventChain)");
     }
     Map<String, Object> r = call("verify_event_chain", request);
-    return new CheckedEventChain(report(r), num(r.get("checkpoints_checked")));
+    return new CheckedEventChain(report(r), num(r.get("checkpoints_checked")),
+        num(r.get("checkpoint_covered_events")), ids(r.get("checkpoints_skipped")),
+        r.containsKey("stored_not_in_copies") ? ids(r.get("stored_not_in_copies")) : List.of());
+  }
+
+  private static List<String> ids(Object v) {
+    if (!(v instanceof List<?> l)) throw new PqcaException("internal", "the library answered without the expected list");
+    List<String> out = new ArrayList<>(l.size());
+    for (Object o : l) out.add(String.valueOf(o));
+    return out;
   }
 
   /**
-   * Writes a signed checkpoint of the erasure event chain with {@code audit_checkpoints.signer} (one signer serves
-   * both chains; erasure operator credential). Keep the returned record outside the database too: a write-once
+   * Writes a signed checkpoint of the erasure event chain with {@code erasure_checkpoints.signer}
+   * ({@code audit_checkpoints.signer} without that section; erasure operator credential). Keep the returned record outside the database too: a write-once
    * bucket, a ticket, or a log service.
    */
   public Map<String, Object> writeErasureCheckpoint() {
@@ -329,8 +379,10 @@ public final class Erasure extends Handle {
 
   /** The checkpoints stored in {@code data_subject_erasure_checkpoints}, oldest first. */
   public List<Object> erasureCheckpoints() {
-    Object c = call("erasure_checkpoints", req()).get("checkpoints");
-    return c instanceof List<?> l ? new ArrayList<>(l) : new ArrayList<>();
+    if (!(call("erasure_checkpoints", req()).get("checkpoints") instanceof List<?> l)) {
+      throw new PqcaException("internal", "the library answered without the expected list");
+    }
+    return new ArrayList<>(l);
   }
 
   private EventChainReport report(Map<String, Object> r) {
@@ -346,7 +398,24 @@ public final class Erasure extends Handle {
    * {@code actor}. Safe to repeat.
    */
   public ReplayReport replayErasureEvents(long sinceDatetimeEpoch, Actor actor) {
-    Map<String, Object> r = call("replay_erasure_events", req("since_datetime_epoch", sinceDatetimeEpoch, "actor", actor));
+    return replayErasureEvents(sinceDatetimeEpoch, actor, null, null, null);
+  }
+
+  /**
+   * {@link #replayErasureEvents(long, Actor)} that first checks the chain against signed checkpoints: with trusted
+   * keys under {@code erasure_checkpoints.trusted_keys} ({@code audit_checkpoints.trusted_keys} without that section), the stored ones are checked by default
+   * (without trusted keys, the hash chain alone, and a rule with minCheckpoints of 1 or more then throws). {@code checkpoints}
+   * adds copies kept outside the database (null: none), {@code includeStored} says whether the stored ones count
+   * (null: yes when keys are trusted), and {@code rule} throws {@code store_data_invalid} unless that much was
+   * checked (null: no rule).
+   */
+  public ReplayReport replayErasureEvents(long sinceDatetimeEpoch, Actor actor, List<?> checkpoints,
+      Boolean includeStored, CheckpointRule rule) {
+    Map<String, Object> request = req("since_datetime_epoch", sinceDatetimeEpoch, "actor", actor);
+    if (checkpoints != null) request.put("checkpoints", checkpoints);
+    if (includeStored != null) request.put("include_stored", includeStored);
+    CheckpointRule.addTo(request, rule);
+    Map<String, Object> r = call("replay_erasure_events", request);
     return new ReplayReport(num(r.get("keys_deleted")), num(r.get("hold_changes")));
   }
 }

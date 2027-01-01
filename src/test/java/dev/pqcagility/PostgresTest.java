@@ -111,9 +111,29 @@ class PostgresTest {
       assertEquals(key.get("signer_key_id"), cp.get("signer_key_id"));
       assertTrue(admin.checkpoints().stream().anyMatch(c -> Json.write(c).equals(Json.write(cp))));
       assertTrue(admin.verifyAuditChainWith(List.of(cp), false) >= 2);
+      // The whole report: what the checkpoints covered, and the stored ones without a copy.
+      List<String> others = admin.checkpoints().stream().map(c -> (String) ((Map<?, ?>) c).get("checkpoint_id"))
+          .filter(id -> !id.equals(cp.get("checkpoint_id"))).toList();
+      Provisioning.CheckedAuditChain audit = admin.verifyAuditChainReport(List.of(cp), false, new CheckpointRule(1, 0));
+      assertEquals(new Provisioning.CheckedAuditChain(audit.events(), 1, (Long) cp.get("event_count"), List.of(),
+          others), audit);
+      assertTrue(audit.events() >= (Long) cp.get("event_count"));
+      // Integers in the JSON form (0.2.0), under last_event_id.
+      long events = (Long) cp.get("event_count");
+      assertNotNull(cp.get("last_event_id"));
       Map<String, Object> forged = new LinkedHashMap<>(cp);
-      forged.put("event_count", String.valueOf(Long.parseLong(String.valueOf(cp.get("event_count"))) + 1));
+      forged.put("event_count", events + 1);
       assertThrows(PqcaException.class, () -> admin.verifyAuditChainWith(List.of(forged), false));
+      // The coverage rule: the checkpoint covers its events, not more.
+      assertTrue(admin.verifyAuditChainWith(List.of(cp), false, new CheckpointRule(1, events)) >= 2);
+      reason("store_data_invalid", () -> admin.verifyAuditChainWith(List.of(cp), false, new CheckpointRule(2, 0)));
+      reason("store_data_invalid",
+          () -> admin.verifyAuditChainWith(List.of(cp), false, new CheckpointRule(0, events + 1)));
+      reason("invalid_request", () -> new CheckpointRule(-1, 0));
+      // The field name before 0.2.0 is refused.
+      Map<String, Object> old = new LinkedHashMap<>(cp);
+      old.put("last_audit_event_id", old.remove("last_event_id"));
+      reason("invalid_request", () -> admin.verifyAuditChainWith(List.of(old), false));
     }
     Map<String, Object> provSigned = config(PROV);
     provSigned.put("audit_checkpoints", signed);
@@ -127,25 +147,37 @@ class PostgresTest {
       Erasure.EventChainReport report = erasure.verifyEventChain();
       Map<String, Object> cp = erasure.writeErasureCheckpoint();
       assertEquals("data_subject_erasure_events", cp.get("chain_name"));
-      assertEquals(String.valueOf(report.events()), cp.get("event_count"));
+      assertEquals(report.events(), cp.get("event_count"));
       assertTrue(erasure.erasureCheckpoints().stream().anyMatch(c -> Json.write(c).equals(Json.write(cp))));
       // Stored checkpoints too: those of other runs in a shared database are under keys not trusted here, and are
       // refused.
       List<Object> stored = erasure.erasureCheckpoints();
       if (stored.stream().allMatch(c -> key.get("signer_key_id").equals(((Map<?, ?>) c).get("signer_key_id")))) {
         // The kept copy and its stored row are one checkpoint.
-        assertEquals(new Erasure.CheckedEventChain(report, stored.size()),
+        assertEquals(new Erasure.CheckedEventChain(report, stored.size(), report.events(), List.of(), List.of()),
             erasure.verifyEventChainWithCheckpoints(List.of(cp), true, report));
       } else {
         assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), true));
       }
-      assertEquals(new Erasure.CheckedEventChain(report, 1),
+      // Copies without the stored rows: the report names the stored checkpoints not among them.
+      List<String> missing = stored.stream().map(c -> (String) ((Map<?, ?>) c).get("checkpoint_id"))
+          .filter(id -> !id.equals(cp.get("checkpoint_id"))).toList();
+      assertEquals(new Erasure.CheckedEventChain(report, 1, report.events(), List.of(), missing),
           erasure.verifyEventChainWithCheckpoints(List.of(cp), false, report));
+      reason("store_data_invalid",
+          () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), false, new CheckpointRule(2, 0)));
+      // The replay checks the chain against the checkpoints first, with the same rule.
+      long since = java.time.temporal.ChronoUnit.MICROS.between(java.time.Instant.EPOCH, java.time.Instant.now())
+          - 60_000_000L;
+      assertNotNull(erasure.replayErasureEvents(since, actor(), List.of(cp), false, new CheckpointRule(1, 0)));
+      reason("store_data_invalid",
+          () -> erasure.replayErasureEvents(since, actor(), List.of(cp), false, new CheckpointRule(2, 0)));
       Map<String, Object> past = new LinkedHashMap<>(cp);
-      past.put("event_count", String.valueOf(report.events() + 1));
+      past.put("event_count", report.events() + 1);
       assertThrows(PqcaException.class, () -> erasure.verifyEventChainWithCheckpoints(List.of(past), false));
       reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(null, false));
-      reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), false, null));
+      reason("invalid_request",
+          () -> erasure.verifyEventChainWithCheckpoints(List.of(cp), false, (Erasure.EventChainReport) null));
       // No checkpoint to check is refused, never passed as checked.
       reason("invalid_request", () -> erasure.verifyEventChainWithCheckpoints(List.of(), false));
     }

@@ -159,8 +159,58 @@ public final class Provisioning extends Handle {
 
   /** Verifies the audit hash chain and checks it against signed checkpoints kept elsewhere. */
   public long verifyAuditChainWith(List<?> checkpoints, boolean includeStored) {
-    return num(call("verify_audit_chain", req("checkpoints", checkpoints, "include_stored", includeStored))
-        .get("events"));
+    return verifyAuditChainWith(checkpoints, includeStored, null);
+  }
+
+  /**
+   * {@link #verifyAuditChainWith(List, boolean)} that throws {@code store_data_invalid} unless the checkpoints
+   * checked meet {@code rule}.
+   */
+  public long verifyAuditChainWith(List<?> checkpoints, boolean includeStored, CheckpointRule rule) {
+    return verifyAuditChainReport(checkpoints, includeStored, rule).events();
+  }
+
+  /**
+   * Result of {@link #verifyAuditChainReport(List, boolean, CheckpointRule)}.
+   *
+   * @param events the events in the audit chain, all checked
+   * @param checkpointsChecked the distinct checkpoints checked
+   * @param checkpointCoveredEvents the events covered by the newest checkpoint checked
+   * @param checkpointsSkipped ids of checkpoints signed by a disabled key: not checked
+   * @param storedNotInCopies ids of stored checkpoints missing from the copies given (reported only when copies were
+   *     given without {@code includeStored}; empty otherwise)
+   */
+  public record CheckedAuditChain(long events, long checkpointsChecked, long checkpointCoveredEvents,
+      List<String> checkpointsSkipped, List<String> storedNotInCopies) {
+    /** Lists are copied and never null. */
+    public CheckedAuditChain {
+      checkpointsSkipped = checkpointsSkipped == null ? List.of() : List.copyOf(checkpointsSkipped);
+      storedNotInCopies = storedNotInCopies == null ? List.of() : List.copyOf(storedNotInCopies);
+    }
+  }
+
+  /**
+   * {@link #verifyAuditChainWith(List, boolean, CheckpointRule)}, returning the whole report: the events and what the
+   * checkpoints covered ({@code rule} may be null: no minimum).
+   */
+  public CheckedAuditChain verifyAuditChainReport(List<?> checkpoints, boolean includeStored, CheckpointRule rule) {
+    if (checkpoints == null) {
+      throw new PqcaException("invalid_request",
+          "verifyAuditChainReport needs a list of checkpoints (empty only with includeStored; the chain alone is verifyAuditChain)");
+    }
+    Map<String, Object> request = req("checkpoints", checkpoints, "include_stored", includeStored);
+    CheckpointRule.addTo(request, rule);
+    Map<String, Object> r = call("verify_audit_chain", request);
+    return new CheckedAuditChain(num(r.get("events")), num(r.get("checkpoints_checked")),
+        num(r.get("checkpoint_covered_events")), ids(r.get("checkpoints_skipped")),
+        r.containsKey("stored_not_in_copies") ? ids(r.get("stored_not_in_copies")) : List.of());
+  }
+
+  private static List<String> ids(Object v) {
+    if (!(v instanceof List<?> l)) throw new PqcaException("internal", "the library answered without the expected list");
+    List<String> out = new ArrayList<>(l.size());
+    for (Object o : l) out.add(String.valueOf(o));
+    return out;
   }
 
   /** Writes a signed checkpoint of the audit chain with audit_checkpoints.signer. */
@@ -170,8 +220,10 @@ public final class Provisioning extends Handle {
 
   /** The checkpoints stored in audit_checkpoints, oldest first. */
   public List<Object> checkpoints() {
-    Object c = call("checkpoints", req()).get("checkpoints");
-    return c instanceof List<?> l ? new ArrayList<>(l) : new ArrayList<>();
+    if (!(call("checkpoints", req()).get("checkpoints") instanceof List<?> l)) {
+      throw new PqcaException("internal", "the library answered without the expected list");
+    }
+    return new ArrayList<>(l);
   }
 
   /** Generates an ML-DSA-65 checkpoint key file: key_file (the private key: keep it in a secrets
