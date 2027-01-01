@@ -80,7 +80,7 @@ public class Rotation {
         try (PreparedStatement insert = db.prepareStatement(
             "INSERT INTO app_service_example.customers_example (customer_id, org_id, display_name, email, email_ds, "
                 + "email_bi, key_label, key_version, created_datetime, created_datetime_epoch) "
-                + "VALUES (?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, now() AT TIME ZONE 'UTC', CAST(EXTRACT(EPOCH FROM now()) * 1000 AS bigint))")) {
+                + "VALUES (?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, now() AT TIME ZONE 'UTC', CAST(EXTRACT(EPOCH FROM now()) * 1000000 AS bigint))")) {
           insert.setString(1, customer);
           insert.setString(2, org);
           insert.setString(3, "Customer " + i);

@@ -26,6 +26,9 @@ fresh-start notes. Run one version of the library against one database.
 - A simulated future date (the methods' `simulateFutureDate` argument) is refused unless the
   configuration sets `"erasure": {"allow_simulated_dates": true}`. Set it only in tests that move
   time forward.
+- The production profile refuses `allow_simulated_dates`.
+- The rotation example writes `created_datetime_epoch` in microseconds (it wrote milliseconds,
+  which the 0.2.0 schema refuses).
 - Opening an engine, provisioning or erasure service refuses a database that was not created
   from the 0.2.0 schema, with a message saying so.
 
