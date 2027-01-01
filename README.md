@@ -6,7 +6,7 @@ and a live CBOM. The Java package calls the Rust core through its C ABI (JNA), s
 reads the same bytes as the Rust, Python, PHP and Node.js packages.
 
 **Status:** beta, on [Maven Central](https://central.sonatype.com/artifact/dev.pqcagility/pqc-agility) as
-`dev.pqcagility:pqc-agility:0.1.0-beta.14`: good for evaluation and prototypes, not for production
+`dev.pqcagility:pqc-agility:0.1.0-beta.15`: good for evaluation and prototypes, not for production
 data yet. The API may change before 0.1.0.
 
 * Specification: [pqc-agility/spec](https://github.com/pqc-agility/spec)

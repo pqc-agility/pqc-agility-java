@@ -8,8 +8,22 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ## [Unreleased]
 
-0.1.0-beta.14 was not published on Maven Central: the next release includes its changes, listed under
-0.1.0-beta.14 below, together with these.
+## [0.1.0-beta.15] - 2027-01-01
+
+The last 0.1.0 release. Users of 0.1.0-beta.14 and earlier should upgrade: erasure no longer
+runs on a future day by mistake, the erasure event chain can be certified by signed checkpoints,
+and erasure dates can follow a named time zone. 0.2.0 starts afresh, with times in microseconds
+and a fresh database (see the specification's
+[project status](https://github.com/pqc-agility/spec/blob/main/docs/project-status.md)).
+
+**Uses the Rust core 0.1.0-beta.15.** What to check when updating: run the schema upgrade
+`2027-01-erasure-checkpoints.sql` (in the schema's `upgrades/` folder; safe to repeat) before
+writing erasure checkpoints, and pass a simulated future date only in tests. Then check the
+changes below; the Rust core's
+[changelog](https://github.com/pqc-agility/pqc-agility-rust/blob/main/CHANGELOG.md) lists the rest.
+
+0.1.0-beta.14 was not published on Maven Central: this release includes its changes, listed
+under 0.1.0-beta.14 below, together with these.
 
 ### Added
 
@@ -41,7 +55,7 @@ says what to check when you update. Changes in the Rust core itself are in its
   undo a mistaken erasure, after clearing the person's values from before it. Those never open again:
   `key_not_found` before reinstatement, `signature_invalid` after it.
 
-## [0.1.0-beta.14] - not published (included in the next release)
+## [0.1.0-beta.14] - not published (included in 0.1.0-beta.15)
 
 Users of 0.1.0-beta.13 and earlier should upgrade. This release fixes legal hold weaknesses: with
 two holds on one data subject, releasing one lifted both, so a scheduled erasure could run under
