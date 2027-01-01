@@ -43,6 +43,13 @@ class PostgresTest {
     return new Actor(uuid7(), uuid7(), "JAVA-1");
   }
 
+  /** An erasure configuration that allows simulated dates: for tests that move time forward only. */
+  static Map<String, Object> simulating(String prefix) {
+    Map<String, Object> c = config(prefix);
+    c.put("erasure", Map.of("allow_simulated_dates", true));
+    return c;
+  }
+
   static Map<String, Object> config(String prefix) {
     Map<String, Object> crypto = map("backend", "auto", "core_providers", List.of("aws-lc", "rustcrypto"));
     return map("config_version", 1, "profile", "development", "crypto", crypto, "io", "rust",
@@ -338,8 +345,8 @@ class PostgresTest {
       v = engine.protectSubjectField("patients", "notes", row, "note".getBytes(UTF_8), subject, org, null);
     }
     String requestId;
-    long since = System.currentTimeMillis();
-    try (Erasure erasure = new Erasure(config(ERA))) {
+    long since = java.time.temporal.ChronoUnit.MICROS.between(java.time.Instant.EPOCH, java.time.Instant.now());
+    try (Erasure erasure = new Erasure(simulating(ERA))) {
       erasure.setRetention(subject, "contract", actor(), org, "java-erase", "2030-01-01", null, null);
       Map<String, Object> d = erasure.requestErasure(subject, "java-erase", "REQ-JAVA-1", "2026-12-28", actor(), org);
       assertEquals(false, d.get("completed"));
@@ -379,8 +386,8 @@ class PostgresTest {
       // Replay checks the chain first; the counts cover the whole database.
       Erasure.ReplayReport replay = erasure.replayErasureEvents(since, actor());
       assertTrue(replay.keysDeleted() >= 0 && replay.holdChanges() >= 0, replay.toString());
-      // A time in seconds, or in the future, is refused.
-      for (long bad : new long[] {since / 1000, since + 3_600_000}) {
+      // A time in milliseconds (as before 0.2.0), or in the future, is refused.
+      for (long bad : new long[] {since / 1000, since + 3_600_000_000L}) {
         reason("invalid_request", () -> erasure.replayErasureEvents(bad, actor()));
       }
       // A retention rule of one label needs the label; the subject-wide rule has its own method.
@@ -414,7 +421,8 @@ class PostgresTest {
     }
     String subject = uuid7();
     List<String> row = List.of(uuid7());
-    try (Engine engine = new Engine(engineConfig(service, null)); Erasure erasure = new Erasure(config(ERA))) {
+    try (Engine engine = new Engine(engineConfig(service, null)); Erasure erasure = new Erasure(config(ERA));
+        Erasure simulated = new Erasure(simulating(ERA))) {
       Map<String, Object> email = engine.protectSubjectField("people", "email", row, "a@example.com".getBytes(UTF_8),
           subject, org, null);
       Map<String, Object> taxId = engine.protectSubjectField("people", "tax_id", row, "ABCDE1234F".getBytes(UTF_8),
@@ -445,15 +453,21 @@ class PostgresTest {
       reason("invalid_request",
           () -> erasure.requestErasureAllLabels(subject, "JAVA-DSR-3", "2032-01-01", actor(), org));
       assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
+      // A simulated date needs erasure.allow_simulated_dates (tests only), a boolean.
+      PqcaException notAllowed = reason("invalid_request", () -> erasure.processDue("2032-01-01", actor(), 100, true));
+      assertTrue(notAllowed.getMessage().contains("erasure.allow_simulated_dates"), notAllowed.getMessage());
+      Map<String, Object> notBoolean = new LinkedHashMap<>(config(ERA));
+      notBoolean.put("erasure", Map.of("allow_simulated_dates", "true"));
+      reason("invalid_config", () -> new Erasure(notBoolean).close());
 
-      // Today in the erasure time zone (none configured: the UTC date), and the job without a date. A named zone
+      // Today in the library's time zone (none configured: the UTC date), and the job without a date. A named zone
       // (UTC+14 here) moves today and makes the refusal exact; an abbreviation is refused when the service starts.
       java.time.LocalDate utc = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
       assertTrue(List.of(utc.toString(), utc.minusDays(1).toString()).contains(erasure.today()));
       assertEquals(null, erasure.timeZone());
       assertNotNull(erasure.processDueToday(actor(), 1));
       Map<String, Object> zonedConfig = new LinkedHashMap<>(config(ERA));
-      zonedConfig.put("erasure", Map.of("time_zone", "Pacific/Kiritimati"));
+      zonedConfig.put("time_zone", "Pacific/Kiritimati");
       try (Erasure zoned = new Erasure(zonedConfig)) {
         assertEquals("Pacific/Kiritimati", zoned.timeZone());
         java.time.LocalDate local = java.time.LocalDate.parse(zoned.today());
@@ -462,14 +476,18 @@ class PostgresTest {
       }
       for (String zone : List.of("IST", "+05:30", "asia/kolkata")) {
         Map<String, Object> bad = new LinkedHashMap<>(config(ERA));
-        bad.put("erasure", Map.of("time_zone", zone));
+        bad.put("time_zone", zone);
         PqcaException e = reason("invalid_config", () -> new Erasure(bad).close());
-        assertTrue(e.getMessage().contains("erasure.time_zone"), e.getMessage());
+        assertTrue(e.getMessage().contains("time_zone: "), e.getMessage());
       }
-      assertEquals(List.of(), job(erasure, "2031-12-30", subject));
+      // The 0.1.0 place of the setting is refused, not ignored.
+      Map<String, Object> old = new LinkedHashMap<>(config(ERA));
+      old.put("erasure", Map.of("time_zone", "Asia/Kolkata"));
+      reason("invalid_config", () -> new Erasure(old).close());
+      assertEquals(List.of(), job(simulated, "2031-12-30", subject));
       assertArrayEquals("ABCDE1234F".getBytes(UTF_8), engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
       assertEquals(List.of(Map.of("request_id", every.get("request_id"), "org_id", org, "data_subject_id", subject,
-          "key_label", "java-kyc-c")), job(erasure, "2032-01-01", subject));
+          "key_label", "java-kyc-c")), job(simulated, "2032-01-01", subject));
       reason("key_not_found", () -> engine.openSubjectField("people", "tax_id", row, taxId, subject, null));
 
       // Reinstated (undoing a mistaken erasure): new values, under a new key.

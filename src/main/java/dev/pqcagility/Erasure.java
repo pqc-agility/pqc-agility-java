@@ -110,7 +110,7 @@ public final class Erasure extends Handle {
   /**
    * Requests erasure of the subject's key {@code keyLabel}; to erase every label, call
    * {@link #requestErasureAllLabels}. Erases what nothing keeps, defers the rest. {@code today} is today's date
-   * ({@link #today()}): a later day is refused ({@code invalid_request}), exactly with {@code erasure.time_zone} and
+   * ({@link #today()}): a later day is refused ({@code invalid_request}), exactly with {@code time_zone} and
    * with one day of tolerance without it (today is then the UTC date).
    *
    * @throws PqcaException {@code invalid_request} if {@code keyLabel} is null or empty
@@ -181,14 +181,14 @@ public final class Erasure extends Handle {
 
   /**
    * The daily job: {@link #processDue(String, Actor, int)} for today's date in the configured erasure time zone
-   * ({@code erasure.time_zone}, UTC without one), so the job never passes a date.
+   * ({@code time_zone}, UTC without one), so the job never passes a date.
    */
   public List<Map<String, Object>> processDueToday(Actor actor, int limit) {
     return erasedLabels(req("limit", limit, "actor", actor));
   }
 
   /**
-   * Today's date ({@code YYYY-MM-DD}) in the configured erasure time zone ({@code erasure.time_zone}, an IANA name
+   * Today's date ({@code YYYY-MM-DD}) in the library's time zone ({@code time_zone}, an IANA name
    * such as {@code Asia/Kolkata}; UTC without one): the date for {@code requestErasure} and retention rules.
    */
   public String today() {
@@ -197,7 +197,7 @@ public final class Erasure extends Handle {
     return s;
   }
 
-  /** The configured erasure time zone ({@code erasure.time_zone}), or {@code null} when none is configured. */
+  /** The library's time zone (configuration {@code time_zone}), or {@code null} when none is configured. */
   public String timeZone() {
     Object zone = call("today", req()).get("time_zone");
     return zone instanceof String s ? s : null;
@@ -339,14 +339,14 @@ public final class Erasure extends Handle {
   }
 
   /**
-   * After a restore of the subject keys from a backup taken at {@code sinceEpochMs} (milliseconds since the Unix
-   * epoch, not later than now): verifies the event chain first (throws if it fails), then deletes again every key
+   * After a restore of the subject keys from a backup taken at {@code sinceDatetimeEpoch} (microseconds since the
+   * Unix epoch, not later than now): verifies the event chain first (throws if it fails), then deletes again every key
    * erased since (a key created after its erasure is kept) and every key with a tombstone, and sets legal holds again
    * from the hold records. Each data subject whose keys changed gets a {@code replayed} event recorded under
    * {@code actor}. Safe to repeat.
    */
-  public ReplayReport replayErasureEvents(long sinceEpochMs, Actor actor) {
-    Map<String, Object> r = call("replay_erasure_events", req("since_epoch_ms", sinceEpochMs, "actor", actor));
+  public ReplayReport replayErasureEvents(long sinceDatetimeEpoch, Actor actor) {
+    Map<String, Object> r = call("replay_erasure_events", req("since_datetime_epoch", sinceDatetimeEpoch, "actor", actor));
     return new ReplayReport(num(r.get("keys_deleted")), num(r.get("hold_changes")));
   }
 }

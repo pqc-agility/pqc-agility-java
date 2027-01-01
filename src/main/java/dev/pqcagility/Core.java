@@ -152,12 +152,15 @@ public final class Core extends Handle {
         .get("envelope"));
   }
 
-  /** Opens an envelope; the answer's {@code payload_b64} is decoded into {@code payload} (byte[]). */
+  /**
+   * Opens an envelope ({@code nowDatetimeEpoch} in microseconds since the Unix epoch, {@code windowSeconds} in
+   * seconds); the answer's {@code payload_b64} is decoded into {@code payload} (byte[]).
+   */
   public Map<String, Object> openWire(String keysId, String envelope, String receiverOrgId, String channel,
-      long nowEpochMs, long windowMs, boolean messageIdSeen, Long lastSequence, String endpoint) {
+      long nowDatetimeEpoch, long windowSeconds, boolean messageIdSeen, Long lastSequence, String endpoint) {
     Map<String, Object> r = call("open_wire", req("keys_id", keysId, "envelope", envelope,
-        "receiver_org_id", receiverOrgId, "channel", channel, "now_epoch_ms", Long.toString(nowEpochMs),
-        "window_ms", Long.toString(windowMs), "message_id_seen", messageIdSeen,
+        "receiver_org_id", receiverOrgId, "channel", channel, "now_datetime_epoch", Long.toString(nowDatetimeEpoch),
+        "window_seconds", Long.toString(windowSeconds), "message_id_seen", messageIdSeen,
         "last_sequence", lastSequence == null ? null : lastSequence.toString(), "endpoint", endpoint));
     r.put("payload", unb64(r.remove("payload_b64")));
     return r;

@@ -54,7 +54,11 @@ public class ErasureExample {
       }
     }
 
-    try (Engine engine = new Engine(config); Erasure erasure = new Erasure(withDatabase(config, "PQCA_ERASE"))) {
+    // This example moves time forward to 2032, so its erasure service allows simulated dates. Never
+    // set allow_simulated_dates where erasure runs on real data.
+    Map<String, Object> simulating = withDatabase(config, "PQCA_ERASE");
+    simulating.put("erasure", Map.of("allow_simulated_dates", true));
+    try (Engine engine = new Engine(config); Erasure erasure = new Erasure(simulating)) {
       // ---- The application protects the customer's values under the customer's own keys
       String customer = newId(); // the data subject
       Map<String, Object> email = engine.protectSubjectField("customers", "newsletter_email", List.of(customer),
@@ -88,7 +92,7 @@ public class ErasureExample {
       if (!emailNow.startsWith("refused")) throw new IllegalStateException("an erased value opened");
       System.out.println("tax ID: " + opens(engine, customer, "tax_id", taxId));
 
-      // In production, a daily job runs processDueToday(...) (today's date in erasure.time_zone)
+      // In production, a daily job runs processDueToday(...) (today's date in the library's time_zone)
       // over every pending request and reports the labels it erased, so the application can clear
       // their blind indexes. A shared database may hold other pending requests, so this example
       // processes only its own: the same request again, dated the first day after the retention

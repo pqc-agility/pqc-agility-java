@@ -165,7 +165,7 @@ public final class Engine extends Handle {
     call("invalidate_keys", req("key_label", keyLabel, "org_id", orgId));
   }
 
-  /** Failures since the engine opened: {@code since_ms}, {@code failures}, {@code by_reason}
+  /** Failures since the engine opened: {@code since_datetime_epoch} (microseconds), {@code failures}, {@code by_reason}
    * and {@code by_operation}. Read them on your own schedule and export them to your monitoring. */
   public Map<String, Object> securityCounts() {
     return call("security_counts", req());

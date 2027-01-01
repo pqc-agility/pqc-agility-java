@@ -106,18 +106,18 @@ class CoreTest {
       signerPriv.put("secret_b64", b64(ds.privateKey()));
       String out = core.importWireKeys(signerPriv, recipientPub);
       String in = core.importWireKeys(signerPub, recipientPriv);
-      long now = System.currentTimeMillis();
+      long now = java.time.temporal.ChronoUnit.MICROS.between(java.time.Instant.EPOCH, java.time.Instant.now());
       Map<String, Object> header = map("channel", "b2b", "sender_org_id", sender, "receiver_org_id", receiver,
           "signer_key_label", "pay-sign", "signer_key_version", 1, "recipient_key_label", "pay-in",
           "recipient_key_version", 1, "message_id", uuid7(), "endpoint", "POST /v1/payments",
-          "timestamp_epoch_ms", now);
+          "sent_datetime_epoch", now);
       byte[] payload = "{\"amount\":\"10.00\"}".getBytes(UTF_8);
       String env = core.sealWire(out, header, payload);
       assertEquals("pay-sign", core.parseWire(env).get("signer_key_label"));
-      Map<String, Object> opened = core.openWire(in, env, receiver, "b2b", now, 300_000, false, null,
+      Map<String, Object> opened = core.openWire(in, env, receiver, "b2b", now, 300, false, null,
           "POST /v1/payments");
       assertArrayEquals(payload, (byte[]) opened.get("payload"));
-      reason("replay_detected", () -> core.openWire(in, env, receiver, "b2b", now, 300_000, true, null, null));
+      reason("replay_detected", () -> core.openWire(in, env, receiver, "b2b", now, 300, true, null, null));
 
       String purpose = importKeys(core, "records");
       byte[] subjectKey = core.generateKey("AES-256-CTR").privateKey();
